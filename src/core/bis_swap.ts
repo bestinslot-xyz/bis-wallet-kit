@@ -4350,6 +4350,73 @@ export async function prepareAndSendWithdrawOrderToOrdinalWallet(
   })
 }
 
+const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
+
+/**
+ * Prepares and sends a withdraw order whose target is a raw EVM address on BRC2.0, such as a
+ * contract vault. The tokens stay on BRC2.0: the target is used as given (lowercased), with no
+ * Bitcoin address conversion and no BRC-20 withdraw chain. The miner fee, BIP-322 signature and BLS
+ * signature are the same as for a withdraw to an ordinal wallet.
+ *
+ * @param tokenAddr The address of the token to be withdrawn.
+ * @param evmAddr The `0x` EVM address to withdraw to, 20 bytes in hex, in any letter case.
+ * @param amt The amount of the token to be withdrawn, represented as a bigint.
+ *
+ * @returns A promise that resolves to an object indicating the success of the withdraw order request.
+ * @throws When `evmAddr` is not a `0x` EVM address, before any signature or backend request.
+ */
+export async function prepareAndSendWithdrawOrderToEvmAddress(
+  tokenAddr: string,
+  evmAddr: string,
+  amt: bigint
+): Promise<WithdrawOrderResponse> {
+  if (!EVM_ADDRESS_RE.test(evmAddr)) {
+    throw new Error(`Withdraw target must be a 0x EVM address (20 bytes hex), got "${evmAddr}"`)
+  }
+  const targetAddr = evmAddr.toLowerCase()
+
+  const pubkey = (await getSwapWalletFromDB())?.swapPubkey
+  if (!pubkey) {
+    throw new Error('Smart wallet not found. Please generate a smart wallet first.')
+  }
+
+  const token1FeeBPS = 0n
+  const token2FeeBPS = 0n
+
+  const nonce = await getSwapWalletNonce()
+
+  const btcFee = await requestMinerFee('withdraw')
+  const bip322Signature = await getWithdrawOrderSignature({
+    token_address: tokenAddr,
+    target_addr: targetAddr,
+    amt: amt.toString(),
+    token1FeeBps: token1FeeBPS.toString(),
+    token2FeeBps: token2FeeBPS.toString(),
+    btc_fee: btcFee.toString(),
+  })
+
+  const blsSignature = await getWithdrawBLSSignature({
+    pubkey,
+    nonce,
+    token_addr: tokenAddr,
+    target_addr: targetAddr,
+    amt,
+    btc_fee: btcFee,
+  })
+
+  return await sendWithdrawOrder({
+    pubkey,
+    token_addr: tokenAddr,
+    target_addr: targetAddr,
+    amt: amt.toString(),
+    bls_signature: blsSignature,
+    token1FeeBps: token1FeeBPS.toString(),
+    token2FeeBps: token2FeeBPS.toString(),
+    btc_fee: btcFee.toString(),
+    bip322_signature: bip322Signature,
+  })
+}
+
 /**
  * Prepares and sends a withdraw order to transfer tokens from the smart wallet to the user's own ordinal wallet. The function retrieves the necessary swap information and connected wallet details, obtains the user's ordinal wallet address, converts it to an Ethereum-compatible address, and generates the required signatures for the withdraw order. It then constructs the withdraw order parameters and sends the order to the backend API.
  *

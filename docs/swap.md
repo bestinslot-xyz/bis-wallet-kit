@@ -248,6 +248,21 @@ withdraw pays (omit `targetAddress` on `withdraw`, or pass that address); `withd
 whose send pays another address before asking for any signature. Without it the request body is
 unchanged. See [Held withdraw for a relay](./brc20.md#held-withdraw-for-a-relay).
 
+### Withdraw to an EVM address
+
+```ts
+const vault = '0x52908400098527886E0F7030069857D2E4169EE7'
+await swap.withdrawToEvmAddress(tokenAddress, vault, amount)
+```
+
+`withdrawToEvmAddress` withdraws to a raw `0x` address on BRC2.0, such as a contract vault that
+sweeps its balance. The tokens stay on BRC2.0 in that address's balance, so the order carries no
+`brc20_withdraw` chain and nothing is inscribed on Bitcoin. The target must be 20 bytes of hex with
+a `0x` prefix, in any letter case; it is lowercased before signing, so a checksummed address and its
+lowercase form sign the same order. A Bitcoin address or any other value throws before any signature
+prompt. Signing (BIP-322 and BLS) and the miner fee are the same as for `withdraw`, and it resolves
+to whether the backend accepted the order.
+
 ### Send to another swap wallet
 
 `transfer` moves a token balance to another user's smart wallet inside the swap, so the token never
