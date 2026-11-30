@@ -17,6 +17,7 @@ import {
   prepareAndSendSwapOrder,
   prepareAndSendTransferOrder,
   prepareAndSendUnwrapOrder,
+  prepareAndSendWithdrawOrderToEvmAddress,
   prepareAndSendWithdrawOrderToOrdinalWallet,
   prepareAndSendWithdrawOrderToSelfOrdinalWallet,
 } from '../core/bis_swap'
@@ -380,6 +381,25 @@ export async function withdraw(
     return (await prepareAndSendWithdrawOrderToSelfOrdinalWallet(tokenAddress, amount, opts))
       .success
   }
+}
+
+/**
+ * Withdraws a token to a raw EVM address on BRC2.0, such as a contract vault. The tokens stay on
+ * BRC2.0 and land in that address's balance; no BRC-20 transfer is inscribed on Bitcoin. Signing
+ * and fees are the same as for `withdraw`.
+ *
+ * @param tokenAddress - The address of the token to withdraw.
+ * @param evmAddress - The `0x` EVM address to withdraw to (20 bytes hex, any letter case). It is
+ * lowercased before signing. A Bitcoin address or any other value is refused before any signature.
+ * @param amount - The amount of the token to withdraw, specified as a bigint.
+ * @returns A promise that resolves to whether the backend accepted the withdraw order.
+ */
+export async function withdrawToEvmAddress(
+  tokenAddress: string,
+  evmAddress: string,
+  amount: bigint
+): Promise<boolean> {
+  return (await prepareAndSendWithdrawOrderToEvmAddress(tokenAddress, evmAddress, amount)).success
 }
 
 /**

@@ -67,6 +67,7 @@ const SHARED_NAMESPACES: Record<string, string[]> = {
     'deposit',
     'wrapBtc',
     'withdraw',
+    'withdrawToEvmAddress',
     'transfer',
     'getTransferRecipient',
     'tryGetSwapReferrerInfo',
