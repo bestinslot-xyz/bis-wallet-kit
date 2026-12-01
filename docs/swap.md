@@ -263,6 +263,16 @@ lowercase form sign the same order. A Bitcoin address or any other value throws 
 prompt. Signing (BIP-322 and BLS) and the miner fee are the same as for `withdraw`, and it resolves
 to whether the backend accepted the order.
 
+Callers that charge a different withdraw fee can pass it as a fourth argument:
+
+```ts
+await swap.withdrawToEvmAddress(tokenAddress, vault, amount, { btcFee: 1500n })
+```
+
+`btcFee` (sats, a positive bigint) is signed into both the BIP-322 text and the BLS message and sent
+as the order's `btc_fee`; the `withdraw` miner fee is then not fetched. Any other value throws
+before any signature prompt.
+
 ### Send to another swap wallet
 
 `transfer` moves a token balance to another user's smart wallet inside the swap, so the token never

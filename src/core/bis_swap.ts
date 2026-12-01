@@ -4352,6 +4352,15 @@ export async function prepareAndSendWithdrawOrderToOrdinalWallet(
 
 const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 
+/** Options for a withdraw order to an EVM address. */
+export interface EvmWithdrawOrderOptions {
+  /**
+   * The BTC fee (sats) to sign and send in place of the backend's `withdraw` miner fee. Callers
+   * that charge a different withdraw fee can pass it. Must be a positive bigint.
+   */
+  btcFee?: bigint
+}
+
 /**
  * Prepares and sends a withdraw order whose target is a raw EVM address on BRC2.0, such as a
  * contract vault. The tokens stay on BRC2.0: the target is used as given (lowercased), with no
@@ -4361,17 +4370,28 @@ const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
  * @param tokenAddr The address of the token to be withdrawn.
  * @param evmAddr The `0x` EVM address to withdraw to, 20 bytes in hex, in any letter case.
  * @param amt The amount of the token to be withdrawn, represented as a bigint.
+ * @param opts `btcFee` is signed and sent as the order's BTC fee instead of the backend's
+ * `withdraw` miner fee, which is then not fetched.
  *
  * @returns A promise that resolves to an object indicating the success of the withdraw order request.
- * @throws When `evmAddr` is not a `0x` EVM address, before any signature or backend request.
+ * @throws When `evmAddr` is not a `0x` EVM address, or `opts.btcFee` is given and is not a positive
+ * bigint, before any signature or backend request.
  */
 export async function prepareAndSendWithdrawOrderToEvmAddress(
   tokenAddr: string,
   evmAddr: string,
-  amt: bigint
+  amt: bigint,
+  opts?: EvmWithdrawOrderOptions
 ): Promise<WithdrawOrderResponse> {
   if (!EVM_ADDRESS_RE.test(evmAddr)) {
     throw new Error(`Withdraw target must be a 0x EVM address (20 bytes hex), got "${evmAddr}"`)
+  }
+  const btcFeeOverride = opts?.btcFee
+  if (
+    btcFeeOverride !== undefined &&
+    (typeof btcFeeOverride !== 'bigint' || btcFeeOverride <= 0n)
+  ) {
+    throw new Error(`btcFee must be a positive bigint (sats), got ${String(btcFeeOverride)}`)
   }
   const targetAddr = evmAddr.toLowerCase()
 
@@ -4385,7 +4405,7 @@ export async function prepareAndSendWithdrawOrderToEvmAddress(
 
   const nonce = await getSwapWalletNonce()
 
-  const btcFee = await requestMinerFee('withdraw')
+  const btcFee = btcFeeOverride ?? (await requestMinerFee('withdraw'))
   const bip322Signature = await getWithdrawOrderSignature({
     token_address: tokenAddr,
     target_addr: targetAddr,
