@@ -1,5 +1,6 @@
 import type {
   DepositOrderOptions,
+  EvmWithdrawOrderOptions,
   GetRecentActivityRequest,
   WalletActivityKind,
   WithdrawOrderOptions,
@@ -52,6 +53,7 @@ export {
 } from '../core/bis_swap' // Export all swap-related functions from the core BIS swap module
 export type {
   EnsureSwapWalletResult,
+  EvmWithdrawOrderOptions,
   GetActivityOfPairResponse,
   GetKlinesRequest,
   GetKlinesResponse,
@@ -386,20 +388,26 @@ export async function withdraw(
 /**
  * Withdraws a token to a raw EVM address on BRC2.0, such as a contract vault. The tokens stay on
  * BRC2.0 and land in that address's balance; no BRC-20 transfer is inscribed on Bitcoin. Signing
- * and fees are the same as for `withdraw`.
+ * is the same as for `withdraw`, and so is the fee unless `opts.btcFee` sets it.
  *
  * @param tokenAddress - The address of the token to withdraw.
  * @param evmAddress - The `0x` EVM address to withdraw to (20 bytes hex, any letter case). It is
  * lowercased before signing. A Bitcoin address or any other value is refused before any signature.
  * @param amount - The amount of the token to withdraw, specified as a bigint.
+ * @param opts - `btcFee` is the BTC fee in sats to sign (BIP-322 and BLS) and send instead of the
+ * `withdraw` miner fee from `getMinerFee`, which is then not fetched. Callers that charge a
+ * different withdraw fee can pass it. It must be a positive bigint; any other value is refused
+ * before any signature.
  * @returns A promise that resolves to whether the backend accepted the withdraw order.
  */
 export async function withdrawToEvmAddress(
   tokenAddress: string,
   evmAddress: string,
-  amount: bigint
+  amount: bigint,
+  opts?: EvmWithdrawOrderOptions
 ): Promise<boolean> {
-  return (await prepareAndSendWithdrawOrderToEvmAddress(tokenAddress, evmAddress, amount)).success
+  return (await prepareAndSendWithdrawOrderToEvmAddress(tokenAddress, evmAddress, amount, opts))
+    .success
 }
 
 /**
