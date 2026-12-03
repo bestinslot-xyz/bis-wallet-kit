@@ -1,7 +1,11 @@
 import type { CommitOpts } from '../types/common'
 import { Buffer } from 'node:buffer'
-import { encode as nadaEncode } from '@bestinslot/nada'
-import { init as initZstd, compress as zstdCompress } from '@bokuweb/zstd-wasm'
+import { decode as nadaDecode, encode as nadaEncode } from '@bestinslot/nada'
+import {
+  init as initZstd,
+  compress as zstdCompress,
+  decompress as zstdDecompress,
+} from '@bokuweb/zstd-wasm'
 import { Buff } from '@cmdcode/buff-utils'
 import { Script } from '@cmdcode/tapscript'
 import { encode as base64Encode } from 'base64-arraybuffer'
@@ -36,7 +40,29 @@ function padContentToGas(content: Buff, estimatedGas: number): Buff {
 }
 
 /**
+ * The encoding of `original` by `encode`, when `decode` turns it back into exactly `original`;
+ * otherwise (a mismatch, or either side throwing) null.
+ */
+function verifiedEncoding(
+  original: Uint8Array,
+  encode: () => Uint8Array,
+  decode: (encoded: Uint8Array) => Uint8Array
+): Uint8Array | null {
+  try {
+    const encoded = Uint8Array.from(encode())
+    const decoded = decode(encoded)
+    if (decoded.length !== original.length) return null
+    return decoded.every((byte, i) => byte === original[i]) ? encoded : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Compresses the input hex string using both Zstd and Nada compression algorithms, and returns the shortest result encoded in base64 without padding.
+ * A compressed variant is a candidate only when it decompresses back to the input, so the call
+ * always carries the given calldata: zstd-wasm can return a corrupt frame (all zeros, or one that
+ * decompresses to other bytes), and the uncompressed variant is always available.
  *
  * @param inputHex - The input data in hexadecimal string format to be compressed.
  * @returns A base64 encoded string representing the compressed data, prefixed with a byte indicating the compression method used (0x00 for uncompressed, 0x01 for Nada, 0x02 for Zstd), and without any padding characters.
@@ -49,26 +75,19 @@ export async function compressSmartContractData(inputHex: string): Promise<strin
     inputHex = inputHex.slice(2)
   }
 
-  const originalBytes = Buff.hex(inputHex).to_bytes()
+  const originalBytes = new Uint8Array(Buff.hex(inputHex).to_bytes())
 
-  // 1. Run Zstd compression and store the raw result
-  const zstdResult = zstdCompress(new Uint8Array(originalBytes), 22)
+  const allVariants = [[0x00, ...Array.from(originalBytes)]]
+  const nada = verifiedEncoding(originalBytes, () => nadaEncode(originalBytes), nadaDecode)
+  if (nada) allVariants.push([0x01, ...Array.from(nada)])
+  const zstd = verifiedEncoding(
+    originalBytes,
+    () => zstdCompress(originalBytes, 22),
+    zstdDecompress
+  )
+  if (zstd) allVariants.push([0x02, ...Array.from(zstd)])
 
-  // 2. Check if the result is just zeros (a sign of failure)
-  const isZstdResultInvalid = zstdResult.length > 0 && zstdResult.every(byte => byte === 0)
-
-  // 3. Prepare the list of compression variants
-  const uncompressed = [0x00, ...Array.from(originalBytes)]
-  const nadaCompressed = [0x01, ...nadaEncode(originalBytes)]
-  const allVariants = [uncompressed, nadaCompressed]
-
-  // 4. Only add the Zstd result if it's valid
-  if (!isZstdResultInvalid) {
-    const zstdCompressed = [0x02, ...Array.from(zstdResult)]
-    allVariants.push(zstdCompressed)
-  }
-
-  // 5. Find the shortest variant
+  // The shortest variant; on a tie the earlier one
   const shortest = allVariants.reduce((a, b) => (a.length <= b.length ? a : b))
 
   // Convert to base64
