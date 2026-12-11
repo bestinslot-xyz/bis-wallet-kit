@@ -57,6 +57,17 @@ describe('compressSmartContractData', () => {
     })
   }
 
+  it('still picks zstd after many calls', async () => {
+    // zstd-wasm breaks once it is initialised a second time; the new instance takes a moment to land.
+    for (let i = 0; i < 5; i++) {
+      await compressSmartContractData(CALLDATA)
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    const out = decodeB(await compressSmartContractData(CALLDATA))
+    assert.equal(out.method, 2)
+    assert.equal(out.hex, CALLDATA.slice(2))
+  })
+
   it('encodes calldata without a 0x prefix the same way', async () => {
     assert.equal(
       await compressSmartContractData(CALLDATA.slice(2)),
