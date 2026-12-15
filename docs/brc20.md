@@ -161,6 +161,32 @@ const res = await brc20.sendAsBrc20Prog({
 The caller sizes the split from the sender's balances (`balances.getBaseBRC20BalanceOfAddress`,
 `balances.getBRC20ProgBalanceOfAddress`).
 
+### Send from the payment address
+
+Both composite sends take an optional `from: 'ordinals' | 'payment'` (default `'ordinals'`). A
+wallet with separate payment and ordinals addresses (Xverse, Leather) can hold BRC-20 at its payment
+address; `from: 'payment'` sends that balance:
+
+```ts
+const res = await brc20.sendAsBrc20({
+  tick: 'ordi',
+  fromBrc20Amount: '5', // the payment address's base BRC-20 balance
+  fromProgAmount: '0', // must be '0' with from: 'payment'
+  recipient: 'bc1p…',
+  feeRate: 2,
+  dryRun: false,
+  from: 'payment',
+})
+```
+
+- The transfer inscription is created at the payment address and sent from there, so the payment key
+  signs the whole chain.
+- `sendAsBrc20` carries `fromBrc20Amount` alone: `fromProgAmount` must be `"0"`.
+- `sendAsBrc20Prog` inscribes its `transfer` call at the payment address and sends the BRC2.0
+  balance of the payment address's EVM address, with no top-up: `topUpFromBrc20` must be `"0"`.
+- A single-address wallet is refused with "Payment and ordinals addresses are the same; nothing to
+  move".
+
 ### Fee quote
 
 `dryRun: true` builds the same chain without signing or broadcasting and returns a quote for a
