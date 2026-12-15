@@ -1,0 +1,181 @@
+import * as bitcoin from 'bitcoinjs-lib'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
+import { wallet } from '../../src/node.ts'
+import {
+  apiUtxo,
+  disableSplit,
+  enableSplit,
+  inputsOf,
+  onlyBroadcast,
+  ORDINALS,
+  ordinalsScript,
+  PAYER,
+  payerScript,
+  prevTxHex,
+  SAME_ADDRESS,
+  stubChain,
+  WIF,
+} from './helpers/split-wallet.ts'
+
+vi.mock('../../src/core/providers.ts', async importOriginal => {
+  const { mockSplitProviders } = await import('./helpers/split-wallet.ts')
+  return mockSplitProviders(await importOriginal())
+})
+
+const CARDINAL = 'aa'.repeat(32)
+const U1 = 'c1'.repeat(32)
+const U2 = 'c2'.repeat(32)
+const U3 = 'c3'.repeat(32)
+const A = `${U1}i0`
+const B = `${U1}i1`
+const C = `${U2}i0`
+const D = `${U3}i0`
+
+let broadcasts: string[][] = []
+
+function stub(ordinal: ReturnType<typeof apiUtxo>[]) {
+  const prevTx: Record<string, string> = { [CARDINAL]: prevTxHex(payerScript, 200000) }
+  for (const u of ordinal) prevTx[u.txid] = prevTxHex(payerScript, u.value)
+  broadcasts = stubChain({
+    cardinal: { [PAYER]: [apiUtxo(PAYER, CARDINAL, 200000)] },
+    ordinal: { [PAYER]: ordinal },
+    prevTx,
+  })
+}
+
+const HOLDINGS = [
+  apiUtxo(PAYER, U1, 600, [
+    [A, 0],
+    [B, 300],
+  ]),
+  apiUtxo(PAYER, U2, 546, [[C, 0]]),
+  apiUtxo(PAYER, U3, 546, [[D, 0]]),
+]
+
+describe('wallet.sendInscriptions', () => {
+  beforeEach(async () => {
+    stub(HOLDINGS)
+    await wallet.connectLocalWallet(WIF, 'testnet', 'p2wpkh', 'unisat')
+    enableSplit()
+  })
+
+  afterEach(() => {
+    disableSplit()
+    vi.unstubAllGlobals()
+  })
+
+  it('moves inscriptions on two UTXOs in one transaction', async () => {
+    const res = await wallet.sendInscriptions([A, B, C], ORDINALS, 2, false, 'payment')
+
+    const [tx] = onlyBroadcast(broadcasts)
+    const ins = inputsOf(tx!)
+    assert.equal(ins[0], `${U1}:0`)
+    assert.equal(ins[1], `${U2}:0`)
+    assert.deepEqual(ins.slice(2), [`${CARDINAL}:0`])
+    assert.ok(tx!.outs[0]!.script.equals(ordinalsScript))
+    assert.equal(tx!.outs[0]!.value, 600)
+    assert.ok(tx!.outs[1]!.script.equals(ordinalsScript))
+    assert.equal(tx!.outs[1]!.value, 546)
+    assert.equal(tx!.outs.length, 3)
+    assert.ok(tx!.outs[2]!.script.equals(payerScript))
+
+    assert.equal(res.txId, tx!.getId())
+    assert.equal(res.txHex, tx!.toHex())
+    assert.deepEqual(res.outputs, [
+      { utxo: `${U1}:0`, inscriptionIds: [A, B], vout: 0, value: 600 },
+      { utxo: `${U2}:0`, inscriptionIds: [C], vout: 1, value: 546 },
+    ])
+    assert.equal(res.feeSats, 200000 + 600 + 546 - tx!.outs.reduce((s, o) => s + o.value, 0))
+  })
+
+  it('deduplicates ids on one UTXO', async () => {
+    const res = await wallet.sendInscriptions([A, B], ORDINALS, 2, false, 'payment')
+
+    const [tx] = onlyBroadcast(broadcasts)
+    const ins = inputsOf(tx!)
+    assert.equal(ins.filter(i => i === `${U1}:0`).length, 1)
+    assert.equal(ins[0], `${U1}:0`)
+    assert.deepEqual(res.outputs, [
+      { utxo: `${U1}:0`, inscriptionIds: [A, B], vout: 0, value: 600 },
+    ])
+  })
+
+  it('never pays fees from an inscription UTXO', async () => {
+    await wallet.sendInscriptions([A, C], ORDINALS, 2, false, 'payment')
+
+    const [tx] = onlyBroadcast(broadcasts)
+    assert.notInclude(inputsOf(tx!), `${U3}:0`)
+  })
+
+  it('refuses an id not held at the source address', async () => {
+    const missing = `${'dd'.repeat(32)}i0`
+    await expect(
+      wallet.sendInscriptions([A, missing], ORDINALS, 2, false, 'payment')
+    ).rejects.toThrow(`Inscription ${missing} is not held at ${PAYER}`)
+    assert.equal(broadcasts.length, 0)
+  })
+
+  it('refuses more than 50 inscription UTXOs', async () => {
+    const many = Array.from({ length: 51 }, (_, i) => {
+      const txid = (i + 1).toString(16).padStart(64, '0')
+      return apiUtxo(PAYER, txid, 546, [[`${txid}i0`, 0]])
+    })
+    stub(many)
+    await expect(
+      wallet.sendInscriptions(
+        many.map(u => u.inscription_ids![0]!),
+        ORDINALS,
+        2,
+        false,
+        'payment'
+      )
+    ).rejects.toThrow('At most 50 inscription UTXOs per transaction')
+    assert.equal(broadcasts.length, 0)
+  })
+
+  it('refuses a single-address wallet with walletType payment', async () => {
+    disableSplit()
+    await expect(wallet.sendInscriptions([A], ORDINALS, 2, false, 'payment')).rejects.toThrow(
+      SAME_ADDRESS
+    )
+    assert.equal(broadcasts.length, 0)
+  })
+
+  it('walletType ordinals has the ordinals key sign the inscription inputs', async () => {
+    // A txid of its own: raw transactions stay cached by txid across tests.
+    const held = 'c4'.repeat(32)
+    const id = `${held}i0`
+    broadcasts = stubChain({
+      cardinal: { [PAYER]: [apiUtxo(PAYER, CARDINAL, 200000)] },
+      ordinal: { [ORDINALS]: [apiUtxo(ORDINALS, held, 600, [[id, 0]])] },
+      prevTx: {
+        [CARDINAL]: prevTxHex(payerScript, 200000),
+        [held]: prevTxHex(ordinalsScript, 600),
+      },
+    })
+
+    const res = await wallet.sendInscriptions([id], PAYER, 2, false)
+
+    const [tx] = onlyBroadcast(broadcasts)
+    assert.deepEqual(inputsOf(tx!), [`${held}:0`, `${CARDINAL}:0`])
+    assert.ok(tx!.outs[0]!.script.equals(payerScript))
+    assert.equal(tx!.outs[0]!.value, 600)
+    assert.deepEqual(res.outputs, [
+      { utxo: `${held}:0`, inscriptionIds: [id], vout: 0, value: 600 },
+    ])
+  })
+
+  it('dry run signs and broadcasts nothing', async () => {
+    const sign = vi.fn()
+    enableSplit(sign)
+
+    const res = await wallet.sendInscriptions([A, B, C], ORDINALS, 2, true, 'payment')
+
+    assert.equal(sign.mock.calls.length, 0)
+    assert.equal(broadcasts.length, 0)
+    assert.ok(res.feeSats > 0)
+    const tx = bitcoin.Transaction.fromHex(res.txHex)
+    assert.equal(res.txId, tx.getId())
+    assert.deepEqual(inputsOf(tx).slice(0, 2), [`${U1}:0`, `${U2}:0`])
+  })
+})

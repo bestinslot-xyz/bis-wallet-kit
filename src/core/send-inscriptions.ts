@@ -1,0 +1,140 @@
+import type { Buffer } from 'node:buffer'
+import type { OrdinalUtxoInfo } from './helpers'
+import type { InscriptionHolder } from './mint'
+import * as bitcoinjs from 'bitcoinjs-lib'
+import { WalletInfo } from '../types/wallet'
+import { assertRecipient, connectedWallets } from './brc20-send'
+import { broadcastTxes, getCardinalUtxos, getInscriptionUtxo, validateTxes } from './helpers'
+import {
+  assertFeeRate,
+  buildPsbtFromTx,
+  buildTransactionMultiOutput,
+  unsignedTxOnceSigned,
+} from './mint'
+import { getSignFn } from './providers'
+
+/** Most inscription UTXOs one `sendInscriptions` transaction spends. */
+export const MAX_INSCRIPTION_UTXOS = 50
+
+export interface SendInscriptionsResult {
+  /**
+   * The transaction's id. On a dry run, the id the signed transaction takes when every input is
+   * SegWit, nested SegWit or taproot, and the unsigned transaction's id otherwise.
+   */
+  txId: string
+  /** Unsigned on a dry run. */
+  txHex: string
+  feeSats: number
+  /**
+   * One per spent inscription UTXO, in input order: the UTXO, every inscription it carries
+   * (requested or not), and the output that receives them.
+   */
+  outputs: { utxo: string; inscriptionIds: string[]; vout: number; value: number }[]
+}
+
+/**
+ * Sends inscriptions held at one connected address to `targetAddress` in one transaction. The
+ * inscription UTXOs are inputs `0..n-1` in the order their first id appears in `inscriptionIds`,
+ * and output `i` pays `targetAddress` exactly input `i`'s value, so every sat, and every
+ * inscription on it, lands in the output at its input's position. Cardinal UTXOs of the payment
+ * address follow them and pay the fee, and change returns to the payment address.
+ *
+ * @param inscriptionIds - The inscriptions to send. Ids on one UTXO spend it once, and the UTXO
+ *   moves whole, with any other inscription it carries.
+ * @param targetAddress - The address that receives the inscriptions.
+ * @param feeRate - Fee rate in sat/vB.
+ * @param dryRun - Builds the transaction without signing or broadcasting it.
+ * @param walletType - The connected address that holds the inscriptions: `'ordinals'` (default),
+ *   or `'payment'` for a wallet with separate payment and ordinals addresses, whose payment key
+ *   then signs every input.
+ * @throws When an id is not held at the source address, the inscriptions sit on more than
+ *   {@link MAX_INSCRIPTION_UTXOS} UTXOs, or `walletType` is `'payment'` on a wallet that uses one
+ *   address for both.
+ */
+export async function sendInscriptions(
+  inscriptionIds: string[],
+  targetAddress: string,
+  feeRate: number,
+  dryRun: boolean,
+  walletType: InscriptionHolder = 'ordinals'
+): Promise<SendInscriptionsResult> {
+  if (!Array.isArray(inscriptionIds) || inscriptionIds.length === 0)
+    throw new Error('inscriptionIds must be a non-empty array')
+  if (walletType !== 'ordinals' && walletType !== 'payment')
+    throw new Error("walletType must be 'ordinals' or 'payment'")
+  if (typeof dryRun !== 'boolean') throw new Error('dryRun must be a boolean')
+  assertFeeRate(feeRate)
+  assertRecipient(targetAddress)
+
+  const { provider, payerWallet, holderWallet } = connectedWallets(walletType)
+  const sourceAddress = holderWallet.addr!
+  const payerAddress = payerWallet.addr!
+
+  // The inscription UTXOs, keyed by outpoint in the order their first id appears.
+  const holdings = new Map<string, OrdinalUtxoInfo>()
+  for (const id of inscriptionIds) {
+    const utxo = await getInscriptionUtxo(sourceAddress, id)
+    if (!utxo) throw new Error(`Inscription ${id} is not held at ${sourceAddress}`)
+    if (!holdings.has(utxo.utxo)) holdings.set(utxo.utxo, utxo)
+  }
+  if (holdings.size > MAX_INSCRIPTION_UTXOS)
+    throw new Error(`At most ${MAX_INSCRIPTION_UTXOS} inscription UTXOs per transaction`)
+
+  const inscriptionUtxos = [...holdings.values()].map(u => ({
+    utxo: u.utxo,
+    value: u.value,
+    script_type: u.script_type,
+    wallet: holderWallet,
+  }))
+  const cardinalUtxos = (await getCardinalUtxos(payerAddress)).filter(u => !holdings.has(u.utxo))
+  const target = new WalletInfo(false, null, targetAddress, null, null)
+
+  const built = buildTransactionMultiOutput(
+    cardinalUtxos,
+    inscriptionUtxos,
+    payerWallet,
+    inscriptionUtxos.map(() => target),
+    inscriptionUtxos.map(u => u.value),
+    payerWallet,
+    feeRate
+  )
+  const psbt = await buildPsbtFromTx(built.tx, cardinalUtxos, payerWallet, inscriptionUtxos)
+  const outputs = [...holdings.values()].map((u, i) => ({
+    utxo: u.utxo,
+    inscriptionIds: [...u.inscription_ids],
+    vout: built.output_index[i]!,
+    value: u.value,
+  }))
+
+  if (dryRun) {
+    // The PSBT's transaction, with the input sequences signing keeps.
+    const unsigned = bitcoinjs.Transaction.fromBuffer(
+      (psbt.data.globalMap.unsignedTx as unknown as { toBuffer: () => Buffer }).toBuffer()
+    )
+    return {
+      txId: (unsignedTxOnceSigned(psbt) ?? unsigned).getId(),
+      txHex: unsigned.toHex(),
+      feeSats: built.tx_fee,
+      outputs,
+    }
+  }
+
+  const signed = await getSignFn(provider)(
+    psbt.toHex(),
+    payerAddress,
+    sourceAddress,
+    walletType === 'payment' ? [] : inscriptionUtxos.map((_, i) => i)
+  )
+
+  const verdicts = await validateTxes([signed.signedTxHex])
+  if (verdicts == null)
+    throw new Error('Inscription send validation failed (testmempoolaccept request failed)')
+  for (const verdict of verdicts) {
+    if (!verdict.allowed) throw new Error(verdict['reject-reason'])
+  }
+
+  if ((await broadcastTxes([signed.signedTxHex])) == null)
+    throw new Error('Broadcast request failed')
+
+  return { txId: signed.txId, txHex: signed.signedTxHex, feeSats: built.tx_fee, outputs }
+}

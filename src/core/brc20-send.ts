@@ -1,4 +1,5 @@
 import type { InscriptionDetails } from '../types/inscription'
+import type { InscriptionHolder } from './mint'
 import type { SignProgressOptions } from './sign-progress'
 import { Buffer } from 'node:buffer'
 import { Buff } from '@cmdcode/buff-utils'
@@ -222,7 +223,7 @@ export { assertFeeRate }
  * The connected wallet a composite send inscribes from: `'ordinals'` (the ordinals identity) or
  * `'payment'` (the payment address of a wallet with separate payment and ordinals addresses).
  */
-export type SendSource = 'ordinals' | 'payment'
+export type SendSource = InscriptionHolder
 
 function assertSendSource(from: SendSource): void {
   if (from !== 'ordinals' && from !== 'payment')
@@ -230,10 +231,11 @@ function assertSendSource(from: SendSource): void {
 }
 
 /**
- * The connected wallets of a send from `from`, whose address holds the inscriptions. A send from
- * the payment address is refused when the wallet uses one address for both.
+ * The connected wallets of a send from `from`; `holderWallet` is the one whose address holds the
+ * inscriptions. A send from the payment address is refused when the wallet uses one address for
+ * both.
  */
-function connectedWallets(from: SendSource = 'ordinals') {
+export function connectedWallets(from: SendSource = 'ordinals') {
   const walletInfo = getWalletInfo()
   if (!walletInfo || !walletInfo.wallets) throw new Error('Wallets not found')
   const payment = getPaymentWallet()
@@ -242,11 +244,15 @@ function connectedWallets(from: SendSource = 'ordinals') {
   if (!ordinals?.address) throw new Error('Ordinals wallet not found')
   if (from === 'payment' && sameAddress(payment.address, ordinals.address))
     throw new Error('Payment and ordinals addresses are the same; nothing to move')
+  const payerWallet = new WalletInfo(false, null, payment.address, null, payment.pubkey)
   return {
     provider: walletInfo.provider,
-    payerWallet: new WalletInfo(false, null, payment.address, null, payment.pubkey),
+    payerWallet,
     ordinalsAddress: ordinals.address,
-    holderAddress: from === 'payment' ? payment.address : ordinals.address,
+    holderWallet:
+      from === 'payment'
+        ? payerWallet
+        : new WalletInfo(false, null, ordinals.address, null, ordinals.pubkey),
   }
 }
 

@@ -24,6 +24,14 @@ export {
   WalletAccountChangedError,
 } from './providers'
 export type { AccountChangeEvent } from './providers'
+/**
+ * Sends many inscriptions in one transaction. Sat order is preserved: each inscription UTXO is an
+ * input, and the output at its position carries that input's exact value to the target, so every
+ * inscription lands at the target on the same sat offset it had. See `sendInscriptions` in
+ * `./send-inscriptions` for parameters.
+ */
+export { sendInscriptions } from './send-inscriptions'
+export type { SendInscriptionsResult } from './send-inscriptions'
 export { getWalletInfo as getSession } from './store'
 export { getEndpoints, getNetwork, setEndpoints, setNetwork } from './store-network'
 export type { Endpoints, EndpointsConfig } from './store-network'

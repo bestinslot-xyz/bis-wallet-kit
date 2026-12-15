@@ -15,6 +15,9 @@ export {
   getSession,
   sendBTC,
   sendInscription,
+  // Many inscriptions in one transaction; sat order is preserved because each output carries its
+  // input's exact value in the same position.
+  sendInscriptions,
   setEndpoints,
   setNetwork,
   setProviders,
@@ -31,6 +34,7 @@ export type {
   EndpointsConfig,
   NetworkProviders,
   ProvidersConfig,
+  SendInscriptionsResult,
 } from '../core/bis'
 
 // Re-export wallet-related types
