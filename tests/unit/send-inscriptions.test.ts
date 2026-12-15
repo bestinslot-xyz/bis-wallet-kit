@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import * as bitcoin from 'bitcoinjs-lib'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { wallet } from '../../src/node.ts'
@@ -33,11 +34,17 @@ const D = `${U3}i0`
 
 let broadcasts: string[][] = []
 
-function stub(ordinal: ReturnType<typeof apiUtxo>[]) {
-  const prevTx: Record<string, string> = { [CARDINAL]: prevTxHex(payerScript, 200000) }
+/**
+ * Serves `ordinal` and one cardinal UTXO at the payment address. A cardinal UTXO of another value
+ * needs a txid of its own, since raw transactions stay cached by txid across tests.
+ */
+function stub(ordinal: ReturnType<typeof apiUtxo>[], cardinal = { txid: CARDINAL, value: 200000 }) {
+  const prevTx: Record<string, string> = {
+    [cardinal.txid]: prevTxHex(payerScript, cardinal.value),
+  }
   for (const u of ordinal) prevTx[u.txid] = prevTxHex(payerScript, u.value)
   broadcasts = stubChain({
-    cardinal: { [PAYER]: [apiUtxo(PAYER, CARDINAL, 200000)] },
+    cardinal: { [PAYER]: [apiUtxo(PAYER, cardinal.txid, cardinal.value)] },
     ordinal: { [PAYER]: ordinal },
     prevTx,
   })
@@ -100,6 +107,51 @@ describe('wallet.sendInscriptions', () => {
     ])
   })
 
+  it('keeps the first-seen order of ids', async () => {
+    await wallet.sendInscriptions([C, A], ORDINALS, 2, false, 'payment')
+
+    const [tx] = onlyBroadcast(broadcasts)
+    const ins = inputsOf(tx!)
+    assert.equal(ins[0], `${U2}:0`)
+    assert.equal(ins[1], `${U1}:0`)
+    assert.equal(tx!.outs[0]!.value, 546)
+    assert.equal(tx!.outs[1]!.value, 600)
+  })
+
+  it('refuses a payer without enough cardinal sats', async () => {
+    stub(HOLDINGS, { txid: 'a1'.repeat(32), value: 1000 })
+    await expect(
+      wallet.sendInscriptions([A, B, C], ORDINALS, 20, false, 'payment')
+    ).rejects.toThrow('Not enough funds')
+    assert.equal(broadcasts.length, 0)
+  })
+
+  it('drops change below dust', async () => {
+    const cardinal = { txid: 'a2'.repeat(32), value: 600 }
+    stub(HOLDINGS, cardinal)
+    const res = await wallet.sendInscriptions([C], ORDINALS, 2, false, 'payment')
+
+    const [tx] = onlyBroadcast(broadcasts)
+    assert.deepEqual(inputsOf(tx!), [`${U2}:0`, `${cardinal.txid}:0`])
+    assert.equal(tx!.outs.length, 1)
+    assert.equal(res.feeSats, 546 + cardinal.value - tx!.outs.reduce((s, o) => s + o.value, 0))
+  })
+
+  it('refuses an inscription UTXO below the target dust limit', async () => {
+    const small = 'c5'.repeat(32)
+    stub([apiUtxo(PAYER, small, 330, [[`${small}i0`, 0]])])
+    const p2pkh = bitcoin.payments.p2pkh({
+      hash: Buffer.alloc(20, 1),
+      network: bitcoin.networks.testnet,
+    }).address!
+    await expect(
+      wallet.sendInscriptions([`${small}i0`], p2pkh, 2, false, 'payment')
+    ).rejects.toThrow(`Inscription UTXO ${small}:0 is below the dust limit of ${p2pkh}`)
+    assert.equal(broadcasts.length, 0)
+  })
+
+  // Regression guard: passes by the provider contract (fee inputs come from the cardinal route
+  // only) and fails if fee inputs are ever drawn from the ordinal route.
   it('never pays fees from an inscription UTXO', async () => {
     await wallet.sendInscriptions([A, C], ORDINALS, 2, false, 'payment')
 
@@ -116,7 +168,7 @@ describe('wallet.sendInscriptions', () => {
   })
 
   it('refuses more than 50 inscription UTXOs', async () => {
-    const many = Array.from({ length: 51 }, (_, i) => {
+    const many = Array.from({ length: 60 }, (_, i) => {
       const txid = (i + 1).toString(16).padStart(64, '0')
       return apiUtxo(PAYER, txid, 546, [[`${txid}i0`, 0]])
     })
@@ -131,6 +183,11 @@ describe('wallet.sendInscriptions', () => {
       )
     ).rejects.toThrow('At most 50 inscription UTXOs per transaction')
     assert.equal(broadcasts.length, 0)
+    // The lookups stop at the 51st UTXO.
+    const lookups = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).includes('/inscription_utxo/'))
+    assert.equal(lookups.length, 51)
   })
 
   it('refuses a single-address wallet with walletType payment', async () => {

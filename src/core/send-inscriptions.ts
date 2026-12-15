@@ -9,6 +9,7 @@ import {
   assertFeeRate,
   buildPsbtFromTx,
   buildTransactionMultiOutput,
+  getDustValue,
   unsignedTxOnceSigned,
 } from './mint'
 import { getSignFn } from './providers'
@@ -48,8 +49,9 @@ export interface SendInscriptionsResult {
  *   or `'payment'` for a wallet with separate payment and ordinals addresses, whose payment key
  *   then signs every input.
  * @throws When an id is not held at the source address, the inscriptions sit on more than
- *   {@link MAX_INSCRIPTION_UTXOS} UTXOs, or `walletType` is `'payment'` on a wallet that uses one
- *   address for both.
+ *   {@link MAX_INSCRIPTION_UTXOS} UTXOs, an inscription UTXO's value is below the target's dust
+ *   limit, the payment address cannot pay the fee, or `walletType` is `'payment'` on a wallet that
+ *   uses one address for both.
  */
 export async function sendInscriptions(
   inscriptionIds: string[],
@@ -70,15 +72,25 @@ export async function sendInscriptions(
   const sourceAddress = holderWallet.addr!
   const payerAddress = payerWallet.addr!
 
-  // The inscription UTXOs, keyed by outpoint in the order their first id appears.
+  const target = new WalletInfo(false, null, targetAddress, null, null)
+  const dust = getDustValue(target)
+
+  // The inscription UTXOs, keyed by outpoint in the order their first id appears. The cap is
+  // checked as each new UTXO arrives, so an oversized call stops before looking up the rest.
   const holdings = new Map<string, OrdinalUtxoInfo>()
   for (const id of inscriptionIds) {
     const utxo = await getInscriptionUtxo(sourceAddress, id)
     if (!utxo) throw new Error(`Inscription ${id} is not held at ${sourceAddress}`)
-    if (!holdings.has(utxo.utxo)) holdings.set(utxo.utxo, utxo)
+    if (holdings.has(utxo.utxo)) continue
+    holdings.set(utxo.utxo, utxo)
+    if (holdings.size > MAX_INSCRIPTION_UTXOS)
+      throw new Error(`At most ${MAX_INSCRIPTION_UTXOS} inscription UTXOs per transaction`)
   }
-  if (holdings.size > MAX_INSCRIPTION_UTXOS)
-    throw new Error(`At most ${MAX_INSCRIPTION_UTXOS} inscription UTXOs per transaction`)
+  // Each output carries its input's exact value, so that value must be spendable at the target.
+  for (const u of holdings.values()) {
+    if (u.value < dust)
+      throw new Error(`Inscription UTXO ${u.utxo} is below the dust limit of ${targetAddress}`)
+  }
 
   const inscriptionUtxos = [...holdings.values()].map(u => ({
     utxo: u.utxo,
@@ -87,7 +99,6 @@ export async function sendInscriptions(
     wallet: holderWallet,
   }))
   const cardinalUtxos = (await getCardinalUtxos(payerAddress)).filter(u => !holdings.has(u.utxo))
-  const target = new WalletInfo(false, null, targetAddress, null, null)
 
   const built = buildTransactionMultiOutput(
     cardinalUtxos,
