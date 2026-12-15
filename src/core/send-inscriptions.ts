@@ -12,10 +12,12 @@ import {
   getDustValue,
   unsignedTxOnceSigned,
 } from './mint'
-import { getSignFn } from './providers'
+import { assertActiveAccount, getSignFn } from './providers'
 
 /** Most inscription UTXOs one `sendInscriptions` transaction spends. */
 export const MAX_INSCRIPTION_UTXOS = 50
+
+const INSCRIPTION_ID = /^[0-9a-f]{64}i\d+$/
 
 export interface SendInscriptionsResult {
   /**
@@ -38,7 +40,9 @@ export interface SendInscriptionsResult {
  * inscription UTXOs are inputs `0..n-1` in the order their first id appears in `inscriptionIds`,
  * and output `i` pays `targetAddress` exactly input `i`'s value, so every sat, and every
  * inscription on it, lands in the output at its input's position. Cardinal UTXOs of the payment
- * address follow them and pay the fee, and change returns to the payment address.
+ * address follow them and pay the fee, and change returns to the payment address. Moving an
+ * unused BRC-20 transfer inscription executes the transfer, so the tokens arrive as the target
+ * address's available balance and the inscription becomes used.
  *
  * @param inscriptionIds - The inscriptions to send. Ids on one UTXO spend it once, and the UTXO
  *   moves whole, with any other inscription it carries.
@@ -48,7 +52,9 @@ export interface SendInscriptionsResult {
  * @param walletType - The connected address that holds the inscriptions: `'ordinals'` (default),
  *   or `'payment'` for a wallet with separate payment and ordinals addresses, whose payment key
  *   then signs every input.
- * @throws When an id is not held at the source address, the inscriptions sit on more than
+ * @throws When `inscriptionIds` is empty or holds a malformed id, an id is not held at the
+ *   source address, the wallet's active account is no longer the payment address
+ *   (`WalletAccountChangedError`, checked before signing), the inscriptions sit on more than
  *   {@link MAX_INSCRIPTION_UTXOS} UTXOs, an inscription UTXO's value is below the target's dust
  *   limit, the payment address cannot pay the fee, or `walletType` is `'payment'` on a wallet that
  *   uses one address for both.
@@ -60,8 +66,12 @@ export async function sendInscriptions(
   dryRun: boolean,
   walletType: InscriptionHolder = 'ordinals'
 ): Promise<SendInscriptionsResult> {
-  if (!Array.isArray(inscriptionIds) || inscriptionIds.length === 0)
-    throw new Error('inscriptionIds must be a non-empty array')
+  if (!Array.isArray(inscriptionIds)) throw new Error('inscriptionIds must be an array')
+  if (inscriptionIds.length === 0) throw new Error('inscriptionIds must not be empty')
+  for (const id of inscriptionIds) {
+    if (typeof id !== 'string' || !INSCRIPTION_ID.test(id))
+      throw new Error(`Invalid inscription id: ${id}`)
+  }
   if (walletType !== 'ordinals' && walletType !== 'payment')
     throw new Error("walletType must be 'ordinals' or 'payment'")
   if (typeof dryRun !== 'boolean') throw new Error('dryRun must be a boolean')
@@ -130,6 +140,7 @@ export async function sendInscriptions(
     }
   }
 
+  await assertActiveAccount(provider, payerAddress)
   const signed = await getSignFn(provider)(
     psbt.toHex(),
     payerAddress,

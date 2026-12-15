@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import * as bitcoin from 'bitcoinjs-lib'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { compressSmartContractData, evmEncodeFunctionCall } from '../../src/core/brc20.ts'
+import { PROVIDERS, WalletAccountChangedError } from '../../src/core/providers.ts'
 import { brc20, getEvmAddressFromBitcoinAddress, wallet } from '../../src/node.ts'
 import {
   apiUtxo,
@@ -226,5 +227,67 @@ describe('brc20 composite sends from the payment address', () => {
     const spent = broadcastBodies.flat().flatMap(h => inputsOf(bitcoin.Transaction.fromHex(h)))
     assert.notInclude(spent, INSCRIBED_OUTPOINT)
     assert.include(spent, `${CARDINAL_TXID}:0`)
+  })
+
+  describe('account change', () => {
+    const send = (from: 'ordinals' | 'payment', dryRun: boolean) =>
+      brc20.sendAsBrc20({
+        from,
+        tick: 'ordi',
+        fromBrc20Amount: '5',
+        fromProgAmount: '0',
+        recipient: ORDINALS,
+        feeRate: 2,
+        dryRun,
+      })
+
+    // The local provider has no getAccounts; this one reports another account as active.
+    const getAccounts = vi.fn(async () => [ORDINALS])
+
+    beforeEach(() => {
+      getAccounts.mockClear()
+      PROVIDERS.local!.getAccounts = getAccounts
+    })
+
+    afterEach(() => {
+      delete PROVIDERS.local!.getAccounts
+    })
+
+    it('from payment refuses to sign when the active account is no longer the payment address', async () => {
+      const sign = vi.fn()
+      enableSplit(sign)
+
+      await expect(send('payment', false)).rejects.toBeInstanceOf(WalletAccountChangedError)
+      // The refusal clears the session, so reconnect before the next send.
+      await wallet.connectLocalWallet(WIF, 'testnet', 'p2wpkh', 'unisat')
+      await expect(
+        brc20.sendAsBrc20Prog({
+          from: 'payment',
+          tick: 'ordi',
+          contractAddress: CONTRACT,
+          topUpFromBrc20: '0',
+          amount: 10n ** 18n,
+          recipient: ORDINALS,
+          feeRate: 2,
+          dryRun: false,
+        })
+      ).rejects.toBeInstanceOf(WalletAccountChangedError)
+      expect(getAccounts).toHaveBeenCalledTimes(2)
+      assert.equal(sign.mock.calls.length, 0)
+      assert.equal(broadcastBodies.length, 0)
+    })
+
+    it('from payment does not check the account on a dry run', async () => {
+      const quote = await send('payment', true)
+      assert.ok('walletPrompts' in quote)
+      expect(getAccounts).not.toHaveBeenCalled()
+      assert.equal(broadcastBodies.length, 0)
+    })
+
+    it('from ordinals does not check the account', async () => {
+      await send('ordinals', false)
+      expect(getAccounts).not.toHaveBeenCalled()
+      assert.equal(broadcastTxes().length, 3)
+    })
   })
 })

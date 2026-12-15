@@ -16,7 +16,9 @@ export {
   sendBTC,
   sendInscription,
   // Many inscriptions in one transaction; sat order is preserved because each output carries its
-  // input's exact value in the same position.
+  // input's exact value in the same position. Moving an unused BRC-20 transfer inscription executes
+  // the transfer, so the tokens arrive as the target address's available balance and the
+  // inscription becomes used.
   sendInscriptions,
   setEndpoints,
   setNetwork,

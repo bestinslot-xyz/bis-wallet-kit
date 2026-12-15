@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 import * as bitcoin from 'bitcoinjs-lib'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PROVIDERS, WalletAccountChangedError } from '../../src/core/providers.ts'
 import { wallet } from '../../src/node.ts'
 import {
   apiUtxo,
@@ -234,5 +235,58 @@ describe('wallet.sendInscriptions', () => {
     const tx = bitcoin.Transaction.fromHex(res.txHex)
     assert.equal(res.txId, tx.getId())
     assert.deepEqual(inputsOf(tx).slice(0, 2), [`${U1}:0`, `${U2}:0`])
+  })
+
+  it('refuses an empty id list before any network call', async () => {
+    vi.mocked(fetch).mockClear()
+    await expect(wallet.sendInscriptions([], ORDINALS, 2, false, 'payment')).rejects.toThrow(
+      'inscriptionIds must not be empty'
+    )
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('refuses a malformed id before any network call', async () => {
+    vi.mocked(fetch).mockClear()
+    const bad = `${'C1'.repeat(32)}i0`
+    await expect(wallet.sendInscriptions([A, bad], ORDINALS, 2, false, 'payment')).rejects.toThrow(
+      `Invalid inscription id: ${bad}`
+    )
+    await expect(
+      wallet.sendInscriptions([123 as unknown as string], ORDINALS, 2, false, 'payment')
+    ).rejects.toThrow('Invalid inscription id: 123')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  describe('account change', () => {
+    // The local provider has no getAccounts; this one reports another account as active.
+    const getAccounts = vi.fn(async () => [ORDINALS])
+
+    beforeEach(() => {
+      getAccounts.mockClear()
+      PROVIDERS.local!.getAccounts = getAccounts
+    })
+
+    afterEach(() => {
+      delete PROVIDERS.local!.getAccounts
+    })
+
+    it('refuses to sign when the active account is no longer the payment address', async () => {
+      const sign = vi.fn()
+      enableSplit(sign)
+
+      await expect(
+        wallet.sendInscriptions([A, C], ORDINALS, 2, false, 'payment')
+      ).rejects.toBeInstanceOf(WalletAccountChangedError)
+      expect(getAccounts).toHaveBeenCalled()
+      assert.equal(sign.mock.calls.length, 0)
+      assert.equal(broadcasts.length, 0)
+    })
+
+    it('does not check the account on a dry run', async () => {
+      const res = await wallet.sendInscriptions([A, C], ORDINALS, 2, true, 'payment')
+      assert.ok(res.feeSats > 0)
+      expect(getAccounts).not.toHaveBeenCalled()
+      assert.equal(broadcasts.length, 0)
+    })
   })
 })

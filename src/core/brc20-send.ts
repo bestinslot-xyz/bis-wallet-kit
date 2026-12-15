@@ -30,7 +30,7 @@ import {
   sendInscriptionToOpReturnWithExtraInputsAndExtraOutputAll,
   sendInscriptionToOpReturnWithExtraInputsAndExtraOutputFeeRate,
 } from './mint'
-import { getOrdinalsWallet, getPaymentWallet, getSignFn } from './providers'
+import { assertActiveAccount, getOrdinalsWallet, getPaymentWallet, getSignFn } from './providers'
 import { SignProgress } from './sign-progress'
 import { getWalletInfo } from './store'
 
@@ -268,6 +268,9 @@ async function signChain(
   from: SendSource
 ): Promise<{ parts: Record<string, Brc20SendPart>; txHexes: string[] }> {
   const { provider, payerWallet } = connectedWallets(from)
+  // The payment key signs every input of a payment-side chain, so the payment account must still
+  // be the wallet's active one.
+  if (from === 'payment') await assertActiveAccount(provider, payerWallet.addr!)
   const progress = new SignProgress(options, steps.length * 2)
   const signFn = progress.wrap(getSignFn(provider))
   const linkScriptType = utxoOutputTypeFromOutputScript(
@@ -503,6 +506,8 @@ export async function sendAsBrc20(
   const fromProg = parseBrc20Amount(fromProgAmount, 'fromProgAmount')
   if (fromBrc20 === 0n && fromProg === 0n)
     throw new Error('fromBrc20Amount and fromProgAmount cannot both be 0')
+  // This guard keeps every payment-side chain to one step, so a later step's saved extra UTXOs
+  // never expose a reveal output at the payment address as cardinal.
   if (from === 'payment' && fromProg > 0n) throw new Error("from: 'payment' sends one balance only")
 
   const { ordinalsAddress } = connectedWallets(from)
@@ -599,6 +604,8 @@ export async function sendAsBrc20Prog(
     throw new Error('amount must be a positive bigint')
   const topUp = parseBrc20Amount(topUpFromBrc20, 'topUpFromBrc20')
   if (topUp > amount) throw new Error('topUpFromBrc20 cannot exceed amount')
+  // This guard keeps every payment-side chain to one step, so a later step's saved extra UTXOs
+  // never expose a reveal output at the payment address as cardinal.
   if (from === 'payment' && topUp > 0n) throw new Error("from: 'payment' sends one balance only")
 
   const steps: ChainStep[] = []
