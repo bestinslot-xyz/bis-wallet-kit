@@ -58,6 +58,21 @@ function verifiedEncoding(
   }
 }
 
+let zstdReady: Promise<void> | undefined
+
+/**
+ * Initialises zstd-wasm once. Its `init` loads a new wasm instance on every call and points the
+ * module's memory at it, while the compress and decompress functions stay bound to the first
+ * instance, so a second `init` corrupts every later result. A failed load is retried by the next call.
+ */
+function ensureZstd(): Promise<void> {
+  zstdReady ??= initZstd().catch(error => {
+    zstdReady = undefined
+    throw error
+  })
+  return zstdReady
+}
+
 /**
  * Compresses the input hex string using both Zstd and Nada compression algorithms, and returns the shortest result encoded in base64 without padding.
  * A compressed variant is a candidate only when it decompresses back to the input, so the call
@@ -68,7 +83,7 @@ function verifiedEncoding(
  * @returns A base64 encoded string representing the compressed data, prefixed with a byte indicating the compression method used (0x00 for uncompressed, 0x01 for Nada, 0x02 for Zstd), and without any padding characters.
  */
 export async function compressSmartContractData(inputHex: string): Promise<string> {
-  await initZstd() // Needed before using zstdCompress
+  await ensureZstd() // Needed before using zstdCompress
 
   // Remove '0x' prefix if present
   if (inputHex.startsWith('0x')) {
