@@ -74,6 +74,7 @@ export type {
   SendAsBrc20ProgArgs,
   SendAsBrc20ProgResult,
   SendAsBrc20Result,
+  SendSource,
 } from '../core/brc20-send'
 
 /**
@@ -86,7 +87,13 @@ export type {
  * wallet prompts, and a per-step breakdown. `onSignRequest` is called before each wallet prompt with
  * `{ step, total }`; `total` is 2 per part.
  *
- * @param args - `tick`, `fromBrc20Amount` and `fromProgAmount` (decimal strings, either may be `"0"`), `recipient`, `feeRate` (sats/vB), `dryRun`, and optional `onSignRequest`.
+ * `from` picks the wallet sending: `'ordinals'` (default) or `'payment'`. A wallet with separate
+ * payment and ordinals addresses (Xverse, Leather) sends the payment address's base BRC-20 balance
+ * with `from: 'payment'`: the transfer is inscribed at the payment address and sent from there, so
+ * it carries `fromBrc20Amount` alone and `fromProgAmount` must be `"0"`. A single-address wallet is
+ * refused, having nothing to move.
+ *
+ * @param args - `tick`, `fromBrc20Amount` and `fromProgAmount` (decimal strings, either may be `"0"`), `recipient`, `feeRate` (sats/vB), `dryRun`, and optional `from` and `onSignRequest`.
  * @returns The quote for a dry run; otherwise the transaction ids of each part plus every txid in chain order.
  */
 export function sendAsBrc20(args: SendAsBrc20Args & { dryRun: true }): Promise<Brc20SendQuote>
@@ -102,13 +109,19 @@ export async function sendAsBrc20(
  * Sends a ticker so the recipient receives BRC2.0. When `topUpFromBrc20` is above 0, that much base
  * BRC-20 is first deposited into the sender's own BRC2.0 balance; then an ERC-20
  * `transfer(recipientEvm, amount)` call on `contractAddress` moves `amount` to the EVM address of
- * `recipient`. Both are inscribed from the ordinals identity, which owns the BRC2.0 balance, and the
+ * `recipient`. Both are inscribed from the sending wallet, which owns the BRC2.0 balance, and the
  * call spends the deposit's output so the deposit is indexed first.
+ *
+ * `from` picks the sending wallet: `'ordinals'` (default) or `'payment'`. A wallet with separate
+ * payment and ordinals addresses (Xverse, Leather) sends the BRC2.0 balance of its payment address's
+ * EVM address with `from: 'payment'`: the call is inscribed at the payment address and sent from
+ * there, with no top-up (`topUpFromBrc20` must be `"0"`). A single-address wallet is refused, having
+ * nothing to move.
  *
  * With `dryRun: true` nothing is signed or broadcast and the result is a fee quote. `onSignRequest` is
  * called before each wallet prompt with `{ step, total }`; `total` is 2, or 4 with a top-up.
  *
- * @param args - `tick`, `contractAddress`, `topUpFromBrc20` (decimal string, may be `"0"`), `amount` (bigint, 18 decimals, as in `swap.deposit`), `recipient`, `feeRate` (sats/vB), `dryRun`, and optional `onSignRequest`.
+ * @param args - `tick`, `contractAddress`, `topUpFromBrc20` (decimal string, may be `"0"`), `amount` (bigint, 18 decimals, as in `swap.deposit`), `recipient`, `feeRate` (sats/vB), `dryRun`, and optional `from` and `onSignRequest`.
  * @returns The quote for a dry run; otherwise the transaction ids of each part plus every txid in chain order.
  */
 export function sendAsBrc20Prog(

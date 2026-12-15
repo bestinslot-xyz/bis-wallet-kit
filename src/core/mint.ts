@@ -1,5 +1,5 @@
 import type { SignFunction, SignManyFunction, SignPsbtRequest, SignResponse } from '../provider/api'
-import type { CommitOpts, PaymentOpts } from '../types/common'
+import type { BISWallet, CommitOpts, PaymentOpts } from '../types/common'
 import type {
   InscribeFees,
   InscribeMultipleResult,
@@ -4206,6 +4206,14 @@ interface OutputUtxoInfo {
   wallet: WalletInfo
   value: number
 }
+
+/** The connected wallet that holds an inscription: the ordinals wallet, or the payment wallet. */
+export type InscriptionHolder = 'ordinals' | 'payment'
+
+function inscriptionHolderWallet(holder: InscriptionHolder): BISWallet | undefined {
+  return holder === 'payment' ? getPaymentWallet() : getOrdinalsWallet()
+}
+
 /**
  * Sends an inscription to a target address using an OP_RETURN output, with extra input UTXOs and extra output UTXOs included in the transaction. This function allows for more complex transactions where the user wants to include additional inputs and outputs beyond just the inscription UTXO and the target output. It builds a transaction that spends the inscription UTXO along with the extra input UTXOs, creates an OP_RETURN output with the inscription data, includes a target output with the specified postage, and adds any extra output UTXOs. It then signs and broadcasts the transaction. If dryRun is true, it returns the signed transaction hex without broadcasting.
  *
@@ -4217,6 +4225,7 @@ interface OutputUtxoInfo {
  * @param feeRate - fee rate in sat/vbyte to use for the transaction
  * @param dryRun - if true, the transaction will not be broadcasted
  * @param signFunc - function to sign the transaction
+ * @param holder - the connected wallet that holds the inscription; with `'payment'` the payment key signs every input
  *
  * @returns an object containing the transaction ID and signed transaction hex of the sent transaction
  */
@@ -4228,17 +4237,18 @@ export async function sendInscriptionToOpReturnWithExtraInputsAndExtraOutputAll(
   extraOutputUtxos: OutputUtxoInfo[],
   feeRate: number,
   dryRun: boolean,
-  signFunc: SignFunction
+  signFunc: SignFunction,
+  holder: InscriptionHolder = 'ordinals'
 ): Promise<SignResponse> {
   // Get connected wallet
   const userPaymentWallet = getPaymentWallet()
-  const userOrdinalsWallet = getOrdinalsWallet()
-  if (!userPaymentWallet || !userOrdinalsWallet) throw new Error('Wallets not found')
+  const userInscriptionWallet = inscriptionHolderWallet(holder)
+  if (!userPaymentWallet || !userInscriptionWallet) throw new Error('Wallets not found')
 
   const payerAddr = userPaymentWallet.address
   const payerPublicKey = userPaymentWallet.pubkey
-  const inscriptionAddress = userOrdinalsWallet.address
-  const inscriptionPublicKey = userOrdinalsWallet.pubkey
+  const inscriptionAddress = userInscriptionWallet.address
+  const inscriptionPublicKey = userInscriptionWallet.pubkey
 
   const payerWallet = new WalletInfo(false, null, payerAddr, null, payerPublicKey)
   const inscriptionWallet = new WalletInfo(
@@ -4299,7 +4309,12 @@ export async function sendInscriptionToOpReturnWithExtraInputsAndExtraOutputAll(
   const unsignedPsbt = await buildPsbtFromTx(unsignedTx, cardinalUtxos, payerWallet, extraUtxoObjs)
   const unsignedPsbtHex = unsignedPsbt.toHex()
 
-  const signedTx = await signFunc(unsignedPsbtHex, payerWallet.addr, inscriptionWallet.addr, [0])
+  const signedTx = await signFunc(
+    unsignedPsbtHex,
+    payerWallet.addr,
+    inscriptionWallet.addr,
+    holder === 'payment' ? [] : [0]
+  )
 
   const isValid = await validateTxes([signedTx.signedTxHex])
   if (isValid == null)
@@ -4343,6 +4358,7 @@ interface SendInscriptionFeeRateResult {
  * @param extraOutputUtxos - array of extra output UTXOs to include in the transaction, each with its associated wallet information and value
  * @param feeRate - fee rate in sat/vbyte to use for the transaction
  * @param fetchedCardinalUtxos - the payer's `fetchCardinalUtxos` response to fund from in place of a new fetch
+ * @param holder - the connected wallet that holds the inscription
  *
  * @returns an object containing the transaction ID, unsigned transaction hex, and calculated transaction fee
  */
@@ -4353,17 +4369,18 @@ export async function sendInscriptionToOpReturnWithExtraInputsAndExtraOutputFeeR
   targetPostage: number,
   extraOutputUtxos: OutputUtxoInfo[],
   feeRate: number,
-  fetchedCardinalUtxos?: Utxo[]
+  fetchedCardinalUtxos?: Utxo[],
+  holder: InscriptionHolder = 'ordinals'
 ): Promise<SendInscriptionFeeRateResult> {
   // Get connected wallet
   const userPaymentWallet = getPaymentWallet()
-  const userOrdinalsWallet = getOrdinalsWallet()
-  if (!userPaymentWallet || !userOrdinalsWallet) throw new Error('Wallets not found')
+  const userInscriptionWallet = inscriptionHolderWallet(holder)
+  if (!userPaymentWallet || !userInscriptionWallet) throw new Error('Wallets not found')
 
   const payerAddr = userPaymentWallet.address
   const payerPublicKey = userPaymentWallet.pubkey
-  const inscriptionAddress = userOrdinalsWallet.address
-  const inscriptionPublicKey = userOrdinalsWallet.pubkey
+  const inscriptionAddress = userInscriptionWallet.address
+  const inscriptionPublicKey = userInscriptionWallet.pubkey
 
   const payerWallet = new WalletInfo(false, null, payerAddr, null, payerPublicKey)
   const inscriptionWallet = new WalletInfo(
@@ -4440,6 +4457,7 @@ export async function sendInscriptionToOpReturnWithExtraInputsAndExtraOutputFeeR
  * @param dryRun - if true, the transactions will not be broadcasted and the signed transaction hex will be returned for inspection
  * @param signFunc - function to sign the transactions
  * @param minChange - change, in sats, the commit should leave for a later transaction (see `buildTransaction`)
+ * @param holder - the connected wallet the reveal inscribes to
  *
  * @returns an object containing the commit transaction ID, signed commit transaction hex, reveal transaction ID, signed reveal transaction hex, inscription ID, postage used, and the secret token used for minting
  */
@@ -4452,17 +4470,18 @@ export async function mintWithExtraInputInCommitAll(
   payment: number | null,
   dryRun: boolean,
   signFunc: SignFunction,
-  minChange = 0
+  minChange = 0,
+  holder: InscriptionHolder = 'ordinals'
 ): Promise<InscribeResult> {
   // Get connected wallet
   const userPaymentWallet = getPaymentWallet()
-  const userOrdinalsWallet = getOrdinalsWallet()
-  if (!userPaymentWallet || !userOrdinalsWallet) throw new Error('Wallets not found')
+  const userInscriptionWallet = inscriptionHolderWallet(holder)
+  if (!userPaymentWallet || !userInscriptionWallet) throw new Error('Wallets not found')
 
   const payerAddr = userPaymentWallet.address
   const payerPublicKey = userPaymentWallet.pubkey
-  const inscriptionAddress = userOrdinalsWallet.address
-  const inscriptionPublicKey = userOrdinalsWallet.pubkey
+  const inscriptionAddress = userInscriptionWallet.address
+  const inscriptionPublicKey = userInscriptionWallet.pubkey
 
   const payerWallet = new WalletInfo(false, null, payerAddr, null, payerPublicKey)
   const inscriptionWallet = new WalletInfo(
@@ -4563,6 +4582,7 @@ export async function mintWithExtraInputInCommitAll(
  * @param payment - amount to pay (if payment is not null)
  * @param fetchedCardinalUtxos - the payer's `fetchCardinalUtxos` response to fund the commit from in place of a new fetch
  * @param minChange - change, in sats, the commit should leave for a later transaction (see `buildTransaction`)
+ * @param holder - the connected wallet the reveal inscribes to
  *
  * @returns an object containing the estimated commit fee, reveal fee, total fee, unsigned commit transaction hex, signed reveal transaction hex, inscription ID, and postage used
  */
@@ -4574,17 +4594,18 @@ export async function mintWithExtraInputInCommitFeeRate(
   paymentAddr: string | null,
   payment: number | null,
   fetchedCardinalUtxos?: Utxo[],
-  minChange = 0
+  minChange = 0,
+  holder: InscriptionHolder = 'ordinals'
 ): Promise<InscribeCheckFeesResult> {
   // Get connected wallet
   const userPaymentWallet = getPaymentWallet()
-  const userOrdinalsWallet = getOrdinalsWallet()
-  if (!userPaymentWallet || !userOrdinalsWallet) throw new Error('Wallets not found')
+  const userInscriptionWallet = inscriptionHolderWallet(holder)
+  if (!userPaymentWallet || !userInscriptionWallet) throw new Error('Wallets not found')
 
   const payerAddr = userPaymentWallet.address
   const payerPublicKey = userPaymentWallet.pubkey
-  const inscriptionAddress = userOrdinalsWallet.address
-  const inscriptionPublicKey = userOrdinalsWallet.pubkey
+  const inscriptionAddress = userInscriptionWallet.address
+  const inscriptionPublicKey = userInscriptionWallet.pubkey
 
   const payerWallet = new WalletInfo(false, null, payerAddr, null, payerPublicKey)
   const inscriptionWallet = new WalletInfo(

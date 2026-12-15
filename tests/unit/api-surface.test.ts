@@ -18,6 +18,7 @@ const SHARED_WALLET_FNS = [
   'getSession',
   'sendBTC',
   'sendInscription',
+  'sendInscriptions',
   'setEndpoints',
   'setNetwork',
   'signMessage',

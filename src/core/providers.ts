@@ -163,7 +163,7 @@ function handleAccountsChanged(provider: BISWalletProvider, accounts: string[]) 
  * Providers without a silent `getAccounts` are not checked. A failing `getAccounts` is left to
  * the signing call that follows, which reports the provider's own error.
  */
-async function assertActiveAccount(providerName: BISWalletProvider, address: string) {
+export async function assertActiveAccount(providerName: BISWalletProvider, address: string) {
   watchAccounts()
 
   const impl = requireProvider(providerName)

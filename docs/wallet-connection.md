@@ -196,6 +196,31 @@ const toAddress = addressWalletInfo('bc1p…')
 const toOpReturn = opReturnWalletInfo(outputScriptBuffer)
 ```
 
+`wallet.sendInscriptions` moves many inscriptions to one address in a single transaction:
+
+```ts
+const res = await wallet.sendInscriptions(
+  [idA, idB, idC], // inscription ids
+  'bc1p…', // target address
+  feeRate, // sats/vByte
+  false, // dryRun: true builds the transaction without signing or broadcasting
+  'ordinals' // address holding the inscriptions: 'ordinals' (default) or 'payment'
+)
+// res.txId, res.txHex, res.feeSats (on a dry run, res.txHex is unsigned and res.txId predicted)
+// res.outputs: [{ utxo, inscriptionIds, vout, value }], one per spent inscription UTXO
+```
+
+- Each inscription UTXO is an input and the output at its position pays the target that UTXO's exact
+  value, so every inscription lands at the target on the sat offset it had.
+- Ids that share a UTXO spend it once, and the UTXO moves whole with any other inscription it
+  carries (listed in `outputs[].inscriptionIds`).
+- Moving an unused BRC-20 transfer inscription executes the transfer, so the tokens arrive as the
+  target address's available balance and the inscription becomes used.
+- Fees come from the payment address's cardinal UTXOs, and change returns to the payment address.
+- `'payment'` moves inscriptions held at the payment address of a split-address wallet, and is
+  refused on a wallet that uses one address.
+- At most 50 inscription UTXOs per call. A UTXO below the target's dust limit is refused.
+
 ## The local wallet (Node only)
 
 For tests, scripts, and backends, connect a wallet from a WIF private key. This path is **only
