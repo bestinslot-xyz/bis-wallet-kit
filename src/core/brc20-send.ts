@@ -218,31 +218,50 @@ export function assertRecipient(recipient: string): void {
 
 export { assertFeeRate }
 
-function connectedWallets() {
+/**
+ * The connected wallet a composite send inscribes from: `'ordinals'` (the ordinals identity) or
+ * `'payment'` (the payment address of a wallet with separate payment and ordinals addresses).
+ */
+export type SendSource = 'ordinals' | 'payment'
+
+function assertSendSource(from: SendSource): void {
+  if (from !== 'ordinals' && from !== 'payment')
+    throw new Error("from must be 'ordinals' or 'payment'")
+}
+
+/**
+ * The connected wallets of a send from `from`, whose address holds the inscriptions. A send from
+ * the payment address is refused when the wallet uses one address for both.
+ */
+function connectedWallets(from: SendSource = 'ordinals') {
   const walletInfo = getWalletInfo()
   if (!walletInfo || !walletInfo.wallets) throw new Error('Wallets not found')
   const payment = getPaymentWallet()
   const ordinals = getOrdinalsWallet()
   if (!payment?.address) throw new Error('Payment wallet not found')
   if (!ordinals?.address) throw new Error('Ordinals wallet not found')
+  if (from === 'payment' && sameAddress(payment.address, ordinals.address))
+    throw new Error('Payment and ordinals addresses are the same; nothing to move')
   return {
     provider: walletInfo.provider,
     payerWallet: new WalletInfo(false, null, payment.address, null, payment.pubkey),
     ordinalsAddress: ordinals.address,
+    holderAddress: from === 'payment' ? payment.address : ordinals.address,
   }
 }
 
 /**
- * Builds the commit → reveal → send transactions of each step from the ordinals identity. Each
- * step's commit spends the previous step's link output, and every built transaction stays in the
- * saved extras until the whole chain is built, so no two steps pick the same UTXO.
+ * Builds the commit → reveal → send transactions of each step from the `from` wallet. Each step's
+ * commit spends the previous step's link output, and every built transaction stays in the saved
+ * extras until the whole chain is built, so no two steps pick the same UTXO.
  */
 async function signChain(
   steps: ChainStep[],
   feeRate: number,
-  options: SignProgressOptions
+  options: SignProgressOptions,
+  from: SendSource
 ): Promise<{ parts: Record<string, Brc20SendPart>; txHexes: string[] }> {
-  const { provider, payerWallet } = connectedWallets()
+  const { provider, payerWallet } = connectedWallets(from)
   const progress = new SignProgress(options, steps.length * 2)
   const signFn = progress.wrap(getSignFn(provider))
   const linkScriptType = utxoOutputTypeFromOutputScript(
@@ -275,7 +294,9 @@ async function signChain(
         null,
         0,
         true,
-        signFn
+        signFn,
+        0,
+        from
       )
       txHexes.push(minted.signedCommitTxHex, minted.signedRevealTxHex)
       saveExtraUtxos(txHexes, [minted.inscriptionId, `${minted.revealTxId}:0:0`])
@@ -289,7 +310,8 @@ async function signChain(
         outputs,
         feeRate,
         true,
-        signFn
+        signFn,
+        from
       )
       assertSendInputs(step, sent.signedTxHex)
       txHexes.push(sent.signedTxHex)
@@ -308,8 +330,12 @@ async function signChain(
 }
 
 /** Prices the same chain as `signChain` from one cardinal UTXO fetch, without signing. */
-async function quoteChain(steps: ChainStep[], feeRate: number): Promise<Brc20SendQuote> {
-  const { payerWallet } = connectedWallets()
+async function quoteChain(
+  steps: ChainStep[],
+  feeRate: number,
+  from: SendSource
+): Promise<Brc20SendQuote> {
+  const { payerWallet } = connectedWallets(from)
   const linkScriptType = utxoOutputTypeFromOutputScript(
     payerWallet.outputScript,
     getBitcoinNetwork()
@@ -340,7 +366,9 @@ async function quoteChain(steps: ChainStep[], feeRate: number): Promise<Brc20Sen
         null,
         null,
         0,
-        cardinalUtxos
+        cardinalUtxos,
+        0,
+        from
       )
       txHexes.push(minted.unsigned_commit_tx_hex, minted.signed_reveal_tx_hex)
       const revealTxId = minted.inscription_id.split('i')[0]!
@@ -355,7 +383,8 @@ async function quoteChain(steps: ChainStep[], feeRate: number): Promise<Brc20Sen
         postage,
         outputs,
         feeRate,
-        cardinalUtxos
+        cardinalUtxos,
+        from
       )
       assertSendInputs(step, sent.unsigned_tx_hex)
       txHexes.push(sent.unsigned_tx_hex)
@@ -390,11 +419,12 @@ export async function runChain(
   steps: ChainStep[],
   feeRate: number,
   dryRun: boolean,
-  options: SignProgressOptions
+  options: SignProgressOptions,
+  from: SendSource = 'ordinals'
 ): Promise<Brc20SendQuote | ChainResult> {
-  if (dryRun) return await quoteChain(steps, feeRate)
+  if (dryRun) return await quoteChain(steps, feeRate, from)
 
-  const { parts, txHexes } = await signChain(steps, feeRate, options)
+  const { parts, txHexes } = await signChain(steps, feeRate, options, from)
   const res = await broadcastTxes(txHexes)
   if (res == null) throw new Error('Broadcast request failed')
   return {
@@ -404,6 +434,12 @@ export async function runChain(
 }
 
 export interface SendAsBrc20Args extends SignProgressOptions {
+  /**
+   * The wallet whose base BRC-20 balance is sent, `'ordinals'` by default. `'payment'` inscribes the
+   * transfer from the payment address of a wallet with separate payment and ordinals addresses, and
+   * takes `fromBrc20Amount` only (`fromProgAmount` must be `"0"`).
+   */
+  from?: SendSource
   tick: string
   /** Amount taken from the sender's base BRC-20 balance, as a decimal string; `"0"` skips it. */
   fromBrc20Amount: string
@@ -437,21 +473,33 @@ export interface SendAsBrc20Result {
  * into the sender's own base balance, then one BRC-20 transfer inscription of both parts goes to the
  * recipient: exchanges and other wallets credit only transfer inscriptions. To the sender's own
  * ordinals address, the withdraw alone credits it. All steps are signed as one chain and broadcast
- * together, and the chain order makes the withdraw index before the transfer is inscribed.
+ * together, and the chain order makes the withdraw index before the transfer is inscribed. With
+ * `from: 'payment'` the transfer is inscribed at the payment address and carries its base BRC-20
+ * balance alone.
  */
 export async function sendAsBrc20(
   args: SendAsBrc20Args
 ): Promise<Brc20SendQuote | SendAsBrc20Result> {
-  const { tick, fromBrc20Amount, fromProgAmount, recipient, feeRate, dryRun } = args
+  const {
+    from = 'ordinals',
+    tick,
+    fromBrc20Amount,
+    fromProgAmount,
+    recipient,
+    feeRate,
+    dryRun,
+  } = args
   if (typeof dryRun !== 'boolean') throw new Error('dryRun must be a boolean')
+  assertSendSource(from)
   assertFeeRate(feeRate)
   assertRecipient(recipient)
   const fromBrc20 = parseBrc20Amount(fromBrc20Amount, 'fromBrc20Amount')
   const fromProg = parseBrc20Amount(fromProgAmount, 'fromProgAmount')
   if (fromBrc20 === 0n && fromProg === 0n)
     throw new Error('fromBrc20Amount and fromProgAmount cannot both be 0')
+  if (from === 'payment' && fromProg > 0n) throw new Error("from: 'payment' sends one balance only")
 
-  const { ordinalsAddress } = connectedWallets()
+  const { ordinalsAddress } = connectedWallets(from)
   const toSelf = sameAddress(recipient, ordinalsAddress)
   const recipientWallet = new WalletInfo(false, null, recipient, null, null)
   const steps: ChainStep[] = []
@@ -473,7 +521,7 @@ export async function sendAsBrc20(
     })
   }
 
-  const res = await runChain(steps, feeRate, dryRun, args)
+  const res = await runChain(steps, feeRate, dryRun, args, from)
   if (!('parts' in res)) return res
   return {
     brc20Transfer: res.parts.brc20Transfer ?? null,
@@ -483,6 +531,13 @@ export async function sendAsBrc20(
 }
 
 export interface SendAsBrc20ProgArgs extends SignProgressOptions {
+  /**
+   * The wallet whose BRC2.0 balance is sent, `'ordinals'` by default. `'payment'` inscribes the
+   * `transfer` call from the payment address of a wallet with separate payment and ordinals
+   * addresses, moving the BRC2.0 balance of that address's EVM address, and takes no top-up
+   * (`topUpFromBrc20` must be `"0"`).
+   */
+  from?: SendSource
   tick: string
   /** The token's BRC2.0 (ERC-20) contract address. */
   contractAddress: string
@@ -512,14 +567,24 @@ export interface SendAsBrc20ProgResult {
  * Sends a ticker so the recipient receives BRC2.0. When `topUpFromBrc20` is above 0, a deposit first
  * moves that much of the sender's base BRC-20 into its own BRC2.0 balance; then an ERC-20
  * `transfer(recipientEvm, amount)` call moves `amount` to the recipient's EVM address. Both are
- * inscribed from the ordinals identity, which owns the BRC2.0 balance, and the call's commit spends
- * the deposit's output so the deposit is indexed first.
+ * inscribed from the `from` wallet (the ordinals identity by default), which owns the BRC2.0
+ * balance, and the call's commit spends the deposit's output so the deposit is indexed first.
  */
 export async function sendAsBrc20Prog(
   args: SendAsBrc20ProgArgs
 ): Promise<Brc20SendQuote | SendAsBrc20ProgResult> {
-  const { tick, contractAddress, topUpFromBrc20, amount, recipient, feeRate, dryRun } = args
+  const {
+    from = 'ordinals',
+    tick,
+    contractAddress,
+    topUpFromBrc20,
+    amount,
+    recipient,
+    feeRate,
+    dryRun,
+  } = args
   if (typeof dryRun !== 'boolean') throw new Error('dryRun must be a boolean')
+  assertSendSource(from)
   assertFeeRate(feeRate)
   assertRecipient(recipient)
   if (typeof contractAddress !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(contractAddress))
@@ -528,6 +593,7 @@ export async function sendAsBrc20Prog(
     throw new Error('amount must be a positive bigint')
   const topUp = parseBrc20Amount(topUpFromBrc20, 'topUpFromBrc20')
   if (topUp > amount) throw new Error('topUpFromBrc20 cannot exceed amount')
+  if (from === 'payment' && topUp > 0n) throw new Error("from: 'payment' sends one balance only")
 
   const steps: ChainStep[] = []
   if (topUp > 0n) {
@@ -548,7 +614,7 @@ export async function sendAsBrc20Prog(
     target: opReturnTarget(),
   })
 
-  const res = await runChain(steps, feeRate, dryRun, args)
+  const res = await runChain(steps, feeRate, dryRun, args, from)
   if (!('parts' in res)) return res
   return {
     progDeposit: res.parts.progDeposit ?? null,
