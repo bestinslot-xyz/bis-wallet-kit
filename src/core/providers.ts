@@ -207,7 +207,7 @@ export async function refreshSessionForNetwork(): Promise<void> {
     if (!current()) return
     const sameAddresses =
       wallets.length === session.wallets.length &&
-      wallets.every((w, i) => w.address === session.wallets[i].address)
+      wallets.every((w, i) => w.address === session.wallets[i]?.address)
     const next: BISSession = {
       provider: session.provider,
       wallets,
