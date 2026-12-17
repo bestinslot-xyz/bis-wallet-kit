@@ -11,7 +11,8 @@ export class BackendError extends Error {
   /**
    * @param detail The backend's error text, or a description of the transport failure.
    * @param status The HTTP status, or `undefined` when no response arrived.
-   * @param code The backend's error code, when its body carried one.
+   * @param code The backend's error code, when its body carried one; for a JSON-RPC error, its
+   *   numeric code as text (`"3"` for an `eth_call` revert).
    * @param url The requested URL.
    * @param ref The backend's request ID, when its body carried one.
    */
@@ -27,10 +28,23 @@ export class BackendError extends Error {
   }
 }
 
-/** The error built from a JSON body with an `error` field, carrying its `code` and `ref`. */
+/**
+ * The error built from a JSON body with an `error` field, carrying its `code` and `ref`. The field
+ * is the backend's text, or an object such as a JSON-RPC error `{ code, message, data }`, whose
+ * `message` becomes the detail and whose `code` stands in when the body has none.
+ */
 export function backendErrorFromBody(body: any, status: number, url: string): BackendError {
   const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
-  return new BackendError(String(body.error), status, str(body.code), url, str(body.ref))
+  const error = body.error
+  if (error && typeof error === 'object') {
+    const detail = str(error.message) ?? JSON.stringify(error)
+    const innerCode =
+      typeof error.code === 'number' || typeof error.code === 'string'
+        ? String(error.code)
+        : undefined
+    return new BackendError(detail, status, str(body.code) ?? innerCode, url, str(body.ref))
+  }
+  return new BackendError(String(error), status, str(body.code), url, str(body.ref))
 }
 
 /**
