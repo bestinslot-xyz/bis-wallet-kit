@@ -1,6 +1,5 @@
 import type { BISNetwork } from '../types/common'
-import { PROVIDERS } from './providers'
-import { getWalletInfo } from './store'
+import { refreshSessionForNetwork } from './providers'
 
 // Plain (framework-agnostic) network state so the core can run outside the
 // browser without pulling in Vue. The reactive `useNetwork()` composable lives
@@ -18,7 +17,9 @@ export function getNetwork(): BISNetwork {
 }
 
 /**
- * Sets the current network and notifies subscribers. No-op if unchanged.
+ * Sets the current network and notifies subscribers. No-op if unchanged. A connected wallet that
+ * switches networks in place (Unisat) is asked to switch, and its session is re-read on the new
+ * network; `subscribeToSessionChanges` reports when that settles.
  *
  * @param newNetwork The network to switch to.
  */
@@ -163,10 +164,7 @@ export function getEndpoints(network: BISNetwork = currentNetwork): Partial<Endp
   return { ...DEFAULT_ENDPOINTS[network], ...endpointOverrides[network] }
 }
 
+// A wallet that switches networks in place keeps its session; see refreshSessionForNetwork.
 function handleNetworkChange() {
-  const provider = getWalletInfo()?.provider
-
-  if (provider === 'unisat') {
-    PROVIDERS.unisat?.checkNetwork?.()
-  }
+  void refreshSessionForNetwork()
 }

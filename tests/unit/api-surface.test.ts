@@ -16,6 +16,7 @@ const SHARED_WALLET_FNS = [
   'getOrdinalsWallet',
   'getPaymentWallet',
   'getSession',
+  'isSwitchingNetwork',
   'sendBTC',
   'sendInscription',
   'sendInscriptions',
@@ -25,6 +26,7 @@ const SHARED_WALLET_FNS = [
   'signMessageLocalVerify',
   'signMessageLocalVerifyDeterministic',
   'subscribeToAccountChanges',
+  'subscribeToSessionChanges',
   'WalletAccountChangedError',
 ]
 

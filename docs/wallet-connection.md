@@ -71,6 +71,29 @@ const current = wallet.getNetwork() // the currently selected network
 Bitcoin-level params follow the network: `mainnet` → bitcoin, `testnet`/`signet` → testnet
 parameters.
 
+### Switching networks while connected
+
+Unisat switches networks in place (signet is its own chain, `BITCOIN_SIGNET`). When a Unisat session
+is connected, `setNetwork` asks the wallet to switch, reads its accounts again and saves the session
+under the address of the new network, so the user stays connected. A wallet that refuses the switch
+has its session dropped. Other wallets keep their session as it is; their addresses belong to the
+network they connected on.
+
+The switch is asynchronous. `isSwitchingNetwork()` is true until it settles, and
+`subscribeToSessionChanges` reports both ends:
+
+```ts
+const unsubscribe = wallet.subscribeToSessionChanges(({ session, switching }) => {
+  if (switching) {
+    showSwitchingState() // the session still holds the old network's addresses
+  } else {
+    showSession(session) // the session on the new network, or null when the wallet refused
+  }
+})
+```
+
+The switch is not an account change: `subscribeToAccountChanges` listeners are not called for it.
+
 ### Backend endpoints
 
 Every network has its own set of backend base URLs. `wallet.setEndpoints` overrides any of them, per
