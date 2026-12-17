@@ -13,6 +13,7 @@ export {
   getPaymentWallet,
   getProviders,
   getSession,
+  isSwitchingNetwork,
   sendBTC,
   sendInscription,
   // Many inscriptions in one transaction; sat order is preserved because each output carries its
@@ -27,6 +28,7 @@ export {
   signMessageLocalVerify,
   signMessageLocalVerifyDeterministic,
   subscribeToAccountChanges,
+  subscribeToSessionChanges,
   WalletAccountChangedError,
 } from '../core/bis' // Export all wallet-related functions from the core BIS module
 export type {
@@ -37,6 +39,7 @@ export type {
   NetworkProviders,
   ProvidersConfig,
   SendInscriptionsResult,
+  SessionChangeEvent,
 } from '../core/bis'
 
 // Re-export wallet-related types

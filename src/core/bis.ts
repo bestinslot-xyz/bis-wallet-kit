@@ -16,14 +16,16 @@ export type { CardinalBalances } from './helpers'
 export {
   getOrdinalsWallet,
   getPaymentWallet,
+  isSwitchingNetwork,
   sendBTC,
   signMessage,
   signMessageLocalVerify,
   signMessageLocalVerifyDeterministic,
   subscribeToAccountChanges,
+  subscribeToSessionChanges,
   WalletAccountChangedError,
 } from './providers'
-export type { AccountChangeEvent } from './providers'
+export type { AccountChangeEvent, SessionChangeEvent } from './providers'
 /**
  * Sends many inscriptions in one transaction. Sat order is preserved: each inscription UTXO is an
  * input, and the output at its position carries that input's exact value to the target, so every

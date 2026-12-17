@@ -6,13 +6,31 @@ import { getNetwork } from '../core/bis'
 import { base64ToHex, finalizePsbtInputs, hexToBase64 } from '../core/helpers'
 import { getPaymentWallet } from '../core/providers'
 
+// UniSat's chain for each kit network. Signet is a chain of its own, distinct from testnet.
+const UNISAT_CHAINS: Record<string, string> = {
+  mainnet: 'BITCOIN_MAINNET',
+  testnet: 'BITCOIN_TESTNET',
+  signet: 'BITCOIN_SIGNET',
+}
+
+/**
+ * Puts UniSat on the kit's network: through `switchChain` where the extension has chains, else
+ * through the older livenet/testnet `switchNetwork`.
+ */
 async function checkNetwork() {
   // Check UniSat extension
   if (!window.unisat) throw new Error('UniSat not found.')
 
+  const bisNetwork = getNetwork()
+  const chain = UNISAT_CHAINS[bisNetwork]
+  if (chain && window.unisat.getChain && window.unisat.switchChain) {
+    const active = await window.unisat.getChain()
+    if (active?.enum !== chain) await window.unisat.switchChain(chain)
+    return
+  }
+
   // Check network
   const nw = await window.unisat.getNetwork() // testnet | livenet
-  const bisNetwork = getNetwork()
 
   // Switch network
   if (nw !== 'livenet' && bisNetwork === 'mainnet') await window.unisat.switchNetwork('livenet')

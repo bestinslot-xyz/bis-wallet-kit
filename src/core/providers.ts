@@ -134,8 +134,110 @@ function watchAccounts() {
   }
 }
 
+/**
+ * Emitted when the kit replaces or drops the session on its own around a network switch.
+ * `switching` is true from the moment `setNetwork` asks the wallet to switch until the session
+ * is settled; `session` is then the session on the new network, or null when the wallet could
+ * not switch and the session was dropped.
+ */
+export interface SessionChangeEvent {
+  session: BISSession | null
+  switching: boolean
+}
+
+const sessionListeners = new Set<(event: SessionChangeEvent) => void>()
+// Id of the network switch in progress, 0 when none; a newer switch supersedes an older one.
+let switchSeq = 0
+let activeSwitch = 0
+
+/**
+ * Subscribes to the session changes the kit makes on its own when the network changes: a wallet
+ * that switches networks in place (Unisat) keeps its session, re-read under its address on the new
+ * network.
+ *
+ * @param listener Called when a switch starts (`switching: true`) and when it settles.
+ * @returns An unsubscribe function that removes the listener.
+ */
+export function subscribeToSessionChanges(
+  listener: (event: SessionChangeEvent) => void
+): () => void {
+  sessionListeners.add(listener)
+  return () => {
+    sessionListeners.delete(listener)
+  }
+}
+
+/**
+ * True while the kit is moving the connected session to a newly selected network. The session
+ * still holds the previous network's addresses until the switch settles.
+ */
+export function isSwitchingNetwork(): boolean {
+  return activeSwitch !== 0
+}
+
+function notifySession(event: SessionChangeEvent) {
+  for (const listener of sessionListeners) {
+    try {
+      listener(event)
+    } catch (err) {
+      console.error('Session change listener failed.', err)
+    }
+  }
+}
+
+/**
+ * Moves the connected session to the selected network. For a provider that switches its network
+ * in place (one with `checkNetwork`), the wallet is asked to switch and its accounts are read
+ * again, and the session is saved with them. A wallet that refuses to switch has its session
+ * dropped. Other providers are left as they are. `setNetwork` runs this; it is exported for tests.
+ */
+export async function refreshSessionForNetwork(): Promise<void> {
+  const session = getWalletInfo()
+  const impl = session ? PROVIDERS[session.provider] : undefined
+  if (!session || !impl?.checkNetwork) return
+
+  const id = ++switchSeq
+  activeSwitch = id
+  notifySession({ session, switching: true })
+  const current = () => switchSeq === id && getWalletInfo()?.provider === session.provider
+
+  try {
+    await impl.checkNetwork()
+    const wallets = await impl.getWallets()
+    if (!current()) return
+    const sameAddresses =
+      wallets.length === session.wallets.length &&
+      wallets.every((w, i) => w.address === session.wallets[i]?.address)
+    const next: BISSession = {
+      provider: session.provider,
+      wallets,
+      signature: sameAddresses ? session.signature : null,
+    }
+    saveWalletInfo(next)
+    activeSwitch = 0
+    notifySession({ session: next, switching: false })
+  } catch (err) {
+    if (!current()) return
+    console.error('Wallet network switch failed.', err)
+    clearWalletInfo()
+    accountWatch?.unsubscribe()
+    accountWatch = null
+    activeSwitch = 0
+    notifySession({ session: null, switching: false })
+  } finally {
+    // Settled without saving (the session was disconnected meanwhile): report what is stored.
+    if (activeSwitch === id) {
+      activeSwitch = 0
+      notifySession({ session: getWalletInfo(), switching: false })
+    }
+  }
+}
+
 // An empty account list means the wallet cannot tell (e.g. it is locked), which is not a switch.
+// During a network switch the wallet reports its account on the new network; the switch itself
+// re-reads the session, so that is not an account switch either.
 function handleAccountsChanged(provider: BISWalletProvider, accounts: string[]) {
+  if (activeSwitch !== 0) return
   const session = getWalletInfo()
   if (!session || session.provider !== provider || accounts.length === 0) return
   if (session.wallets.some(wallet => accounts.includes(wallet.address))) return
