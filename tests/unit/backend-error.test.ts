@@ -65,6 +65,28 @@ describe('fetchWithErrors', () => {
     assert.equal(e.detail, 'Invalid pubkey.')
   })
 
+  it('reads the message and code of a JSON-RPC error object', async () => {
+    respond(
+      200,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        error: { code: 3, message: 'Execution reverted: Revert { output: 0x }', data: '0x' },
+      })
+    )
+    const e = await failure()
+    assert.equal(e.detail, 'Execution reverted: Revert { output: 0x }')
+    assert.equal(e.message, 'API Request Failed: Execution reverted: Revert { output: 0x }')
+    assert.equal(e.code, '3')
+  })
+
+  it('serializes an error object without a message, keeping a body-level code', async () => {
+    respond(500, JSON.stringify({ error: { reason: 'db down' }, code: 'DB_DOWN' }))
+    const e = await failure()
+    assert.equal(e.detail, '{"reason":"db down"}')
+    assert.equal(e.code, 'DB_DOWN')
+  })
+
   it('keeps a plain-text error body as the detail', async () => {
     respond(413, 'Wallet has too many UTXOs')
     const e = await failure()
