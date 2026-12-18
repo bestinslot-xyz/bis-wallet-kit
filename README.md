@@ -1,6 +1,6 @@
 # 🟠 Best in Slot – Bitcoin Wallet Kit
 
-![Best in Slot](https://blog.bestinslot.xyz/img/og.png)
+![Best in Slot](https://blog.bestinslot.xyz/img/og.jpg)
 
 A lightweight JavaScript library for connecting Bitcoin wallets with a unified API. Perfect for
 Bitcoin-native dApps and web apps needing simple, multi-wallet support.
