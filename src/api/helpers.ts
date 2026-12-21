@@ -1,7 +1,11 @@
 export { BackendError } from '../core/backend-error'
 export { BisBrc20RpcProvider, BisChainProvider } from '../core/bis-providers'
 export type { BisBrc20RpcProviderOptions, BisChainProviderOptions } from '../core/bis-providers'
-export { getEvmAddressFromBitcoinAddress, getEvmAddressFromPkScript } from '../core/brc20'
+export {
+  compressSmartContractData,
+  getEvmAddressFromBitcoinAddress,
+  getEvmAddressFromPkScript,
+} from '../core/brc20'
 export type {
   Brc20RpcProvider,
   ChainBalance,
