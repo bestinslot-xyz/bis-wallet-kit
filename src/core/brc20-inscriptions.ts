@@ -13,7 +13,11 @@ import { InscriptionDetails } from '../types/inscription'
 //   - 4 bytes  → standard, free to mint for all (no `self_mint`)
 //   - 5 bytes  → self-issuance token (`self_mint: "true"` is mandatory)
 //   - 6 bytes  → namespaced, requires a predeploy/reveal with a salted hash;
-//                the ticker must match /^[A-Za-z0-9-]{6}$/
+//                the ticker must match /^[A-Za-z0-9-]{6}$/. Self-mint by
+//                default; `selfMint: false` makes it free to mint for all.
+//
+// Mints of a self-mint ticker are valid only when inscribed as a child of the
+// ticker's deploy inscription (`inscribeWithParent`).
 //
 // The BRC-20 content type follows this repo's existing convention (`text/plain`).
 
@@ -58,6 +62,7 @@ export interface Brc20AmountOptions {
  * @property max - Maximum supply, as a string.
  * @property lim - Optional per-mint limit, as a string.
  * @property dec - Optional decimals, as a string or number.
+ * @property selfMint - Whether only the deployer can mint (`self_mint: "true"`). Defaults to `true`; `false` makes the ticker free to mint for all.
  */
 export interface Brc20PredeployOptions {
   tick: string
@@ -66,6 +71,7 @@ export interface Brc20PredeployOptions {
   max: string
   lim?: string
   dec?: string | number
+  selfMint?: boolean
 }
 
 /**
@@ -119,13 +125,14 @@ function buildDeployPayload(
   if (opts.lim != null) assertAmountString(opts.lim, 'lim')
 
   // 5-byte tickers are self-issuance and must carry self_mint. A 6-byte ticker
-  // (identified by a salt) is likewise self-mintable per the namespace proposal.
-  const requiresSelfMint = byteLen === 5 || salt != null
+  // (identified by a salt) is self-mint unless the caller opts out.
+  const requiresSelfMint = byteLen === 5
   if (requiresSelfMint && opts.selfMint === false)
     throw new Error(
       `${byteLen}-byte tickers are self-issuance tokens; self_mint cannot be disabled`
     )
-  const selfMint = requiresSelfMint || opts.selfMint === true
+  const selfMint =
+    requiresSelfMint || opts.selfMint === true || (salt != null && opts.selfMint !== false)
 
   const payload: Record<string, string> = { p: 'brc-20', op: 'deploy', tick: opts.tick }
   if (salt != null) payload.salt = salt
@@ -260,7 +267,7 @@ export function predeployInscriptions(opts: Brc20PredeployOptions): Brc20Predepl
   const hash = computeBrc20PredeployHash(opts.tick, salt, pkscript)
 
   const deployPayload = buildDeployPayload(
-    { tick: opts.tick, max: opts.max, lim: opts.lim, dec: opts.dec },
+    { tick: opts.tick, max: opts.max, lim: opts.lim, dec: opts.dec, selfMint: opts.selfMint },
     6,
     salt
   )
