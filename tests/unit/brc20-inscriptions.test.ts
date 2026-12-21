@@ -122,6 +122,26 @@ describe('brc20 inscription builders', () => {
     })
   })
 
+  it('predeployInscriptions omits self_mint when selfMint is false', () => {
+    const res = predeployInscriptions({
+      tick: 'sixbyt',
+      address: VECTOR_ADDRESS,
+      max: '21000000',
+      selfMint: false,
+    })
+    expect(content(res.deploy)).not.toHaveProperty('self_mint')
+  })
+
+  it('predeployInscriptions keeps self_mint when selfMint is true', () => {
+    const res = predeployInscriptions({
+      tick: 'sixbyt',
+      address: VECTOR_ADDRESS,
+      max: '21000000',
+      selfMint: true,
+    })
+    expect(content(res.deploy).self_mint).toBe('true')
+  })
+
   it('predeployInscriptions reuses a caller-supplied salt', () => {
     const res = predeployInscriptions({
       tick: 'ticker',

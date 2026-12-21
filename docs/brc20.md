@@ -442,6 +442,14 @@ Ticker sizing follows the BRC-20 rules:
 - **6 bytes** — namespaced
   ([proposal](https://github.com/bestinslot-xyz/brc20-proposals/blob/main/001-6-byte-namespace/index.md));
   requires a salted predeploy/reveal (see below). The ticker must match `^[A-Za-z0-9-]{6}$`.
+  Self-mint by default; pass `selfMint: false` to make it free to mint for all.
+
+A mint of a self-mint ticker counts only when it is inscribed as a **child of the ticker's deploy
+inscription**, so only the wallet holding that inscription can mint:
+
+```ts
+await mint.inscribeWithParent(mintOp, deployInscriptionId, 2, null, false)
+```
 
 ### Deploy / mint / transfer (4- and 5-byte)
 
@@ -457,7 +465,8 @@ await mint.inscribe(deploy, 2 /* feeRate */, null /* postage */, true /* dryRun 
 ```
 
 `deployBrc20Inscription` accepts `{ tick, max, lim?, dec?, selfMint? }`. A 5-byte `tick` always
-emits `self_mint: "true"`; a 4-byte `tick` omits it unless you pass `selfMint: true`.
+emits `self_mint: "true"`; a 4-byte `tick` omits it unless you pass `selfMint: true`, and indexers
+treat 4-byte tickers as free to mint either way.
 
 ### 6-byte namespace: predeploy → deploy
 
@@ -471,6 +480,7 @@ const { salt, hash, predeploy, deploy } = brc20.predeployInscriptions({
   address: myOrdinalsAddress, // pkscript is derived on the current network and bound into the hash
   max: '21000000',
   lim: '1000',
+  // selfMint: false, // free to mint for all; self-mint when omitted
 })
 
 // 1. Inscribe the predeploy commitment.
