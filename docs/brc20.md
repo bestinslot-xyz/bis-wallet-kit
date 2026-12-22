@@ -9,11 +9,19 @@ The top-level helpers map a Bitcoin identity to its EVM-style address used by th
 layer:
 
 ```ts
-import { getEvmAddressFromBitcoinAddress, getEvmAddressFromPkScript } from '@bestinslot/wallet-kit'
+import {
+  compressSmartContractData,
+  getEvmAddressFromBitcoinAddress,
+  getEvmAddressFromPkScript,
+} from '@bestinslot/wallet-kit'
 
 const evm = getEvmAddressFromBitcoinAddress('bc1p…') // 0x… (last 20 bytes of keccak256(pkscript))
 const evm2 = getEvmAddressFromPkScript('5120…')
+const b = await compressSmartContractData(calldata) // the `b` value of a call inscription, for sizing it before sending
 ```
+
+`compressSmartContractData` returns the unpadded base64 that a `brc20-prog` call inscription carries
+in `b`, so you can size the inscription before sending it.
 
 > These derive from the **current network** (`wallet.setNetwork(...)`), since the address → pkscript
 > step is network-specific.
