@@ -14,6 +14,18 @@ export type { NetworkProviders, ProvidersConfig } from './chain-providers'
 export { getAllBalanceDetails, getCardinalBalance, getCardinalBalances } from './helpers'
 export type { CardinalBalances } from './helpers'
 export {
+  getInscriptionLockAddress,
+  getInscriptionLocks,
+  INSCRIPTION_LOCK_BLOCKS,
+  lockInscriptions,
+  unlockInscriptions,
+} from './ordinals-lockers'
+export type {
+  InscriptionLock,
+  InscriptionLockBlocks,
+  LockInscriptionsResult,
+} from './ordinals-lockers'
+export {
   getOrdinalsWallet,
   getPaymentWallet,
   isSwitchingNetwork,

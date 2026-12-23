@@ -12,11 +12,14 @@ const SHARED_WALLET_FNS = [
   'getCardinalBalance',
   'getCardinalBalances',
   'getEndpoints',
+  'getInscriptionLockAddress',
+  'getInscriptionLocks',
   'getNetwork',
   'getOrdinalsWallet',
   'getPaymentWallet',
   'getSession',
   'isSwitchingNetwork',
+  'lockInscriptions',
   'sendBTC',
   'sendInscription',
   'sendInscriptions',
@@ -27,6 +30,7 @@ const SHARED_WALLET_FNS = [
   'signMessageLocalVerifyDeterministic',
   'subscribeToAccountChanges',
   'subscribeToSessionChanges',
+  'unlockInscriptions',
   'WalletAccountChangedError',
 ]
 

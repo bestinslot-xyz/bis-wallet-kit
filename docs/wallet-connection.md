@@ -244,6 +244,35 @@ const res = await wallet.sendInscriptions(
   refused on a wallet that uses one address.
 - At most 50 inscription UTXOs per call. A UTXO below the target's dust limit is refused.
 
+## Locking inscriptions
+
+`wallet.lockInscriptions` moves inscriptions from the connected taproot ordinals address to a
+time-locked address only that wallet can spend from, after a fixed number of blocks:
+
+```ts
+wallet.INSCRIPTION_LOCK_BLOCKS // [6, 4320, 12960, 25920, 52560]: 1 hour, then 1, 3, 6, 12 months
+
+const lock = await wallet.lockInscriptions([idA, idB], 4320, feeRate, false)
+// lock.txId, lock.lockAddress, lock.feeSats, lock.outputs (as sendInscriptions)
+
+const locks = await wallet.getInscriptionLocks() // or pass any taproot address
+// [{ utxo, inscriptionIds, value, lockBlocks, lockAddress, confirmedHeight, unlockHeight }]
+
+await wallet.unlockInscriptions([locks[0].utxo], feeRate, false)
+```
+
+- The period counts from the block that confirms the lock, and nobody can shorten it. A block at
+  `unlockHeight` or later can include the unlock.
+- The wallet also signs an unlock of the new lock, and the lock is broadcast only if that signature
+  is valid. This takes one prompt on wallets that sign batches and two on others (`onSignRequest` in
+  the last argument reports each). The payment address needs some BTC left after the lock.
+- **Check for unused BRC-20 transfer inscriptions first.** Locking one executes the transfer to the
+  lock address, and unlocking the inscription does not bring the tokens back.
+- An inscription UTXO that also holds runes is refused, when the chain provider reports runes
+  (`rune_ids`).
+- The lock address is the one BRC2.0's `getLockedPkscript` precompile returns for the same owner and
+  block count (`wallet.getInscriptionLockAddress`).
+
 ## The local wallet (Node only)
 
 For tests, scripts, and backends, connect a wallet from a WIF private key. This path is **only

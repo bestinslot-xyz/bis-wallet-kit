@@ -9,11 +9,17 @@ export {
   getCardinalBalance,
   getCardinalBalances,
   getEndpoints,
+  // Time-locked inscriptions: only the owner's taproot key can spend a lock, and only once its
+  // period has passed since it confirmed.
+  getInscriptionLockAddress,
+  getInscriptionLocks,
   getOrdinalsWallet,
   getPaymentWallet,
   getProviders,
   getSession,
+  INSCRIPTION_LOCK_BLOCKS,
   isSwitchingNetwork,
+  lockInscriptions,
   sendBTC,
   sendInscription,
   // Many inscriptions in one transaction; sat order is preserved because each output carries its
@@ -29,6 +35,7 @@ export {
   signMessageLocalVerifyDeterministic,
   subscribeToAccountChanges,
   subscribeToSessionChanges,
+  unlockInscriptions,
   WalletAccountChangedError,
 } from '../core/bis' // Export all wallet-related functions from the core BIS module
 export type {
@@ -36,6 +43,9 @@ export type {
   CardinalBalances,
   Endpoints,
   EndpointsConfig,
+  InscriptionLock,
+  InscriptionLockBlocks,
+  LockInscriptionsResult,
   NetworkProviders,
   ProvidersConfig,
   SendInscriptionsResult,
