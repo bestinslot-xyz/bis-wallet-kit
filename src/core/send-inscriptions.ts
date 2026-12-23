@@ -155,7 +155,12 @@ export async function buildInscriptionSend(
   for (const id of inscriptionIds) {
     const utxo = await getInscriptionUtxo(sourceAddress, id)
     if (!utxo) throw new Error(`Inscription ${id} is not held at ${sourceAddress}`)
-    if (holdings.has(utxo.utxo)) continue
+    const held = holdings.get(utxo.utxo)
+    if (held) {
+      // A provider's lookup may list only the inscription asked for.
+      if (!held.inscription_ids.includes(id)) held.inscription_ids = [...held.inscription_ids, id]
+      continue
+    }
     holdings.set(utxo.utxo, utxo)
     if (holdings.size > MAX_INSCRIPTION_UTXOS)
       throw new Error(`At most ${MAX_INSCRIPTION_UTXOS} inscription UTXOs per transaction`)

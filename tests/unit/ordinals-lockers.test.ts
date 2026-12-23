@@ -179,6 +179,39 @@ describe('locking from a split-address wallet', () => {
     await expect(wallet.lockInscriptions([C], 6, 2, true)).rejects.toThrow('also holds runes')
   })
 
+  it('refuses an unconfirmed UTXO', async () => {
+    const utxo = { ...apiUtxo(ORDINALS, U2, 546, [[C, 0]]), block_height: null }
+    stub({ [ORDINALS]: [utxo as unknown as ReturnType<typeof apiUtxo>] })
+    await expect(wallet.lockInscriptions([C], 6, 2, true)).rejects.toThrow('not confirmed')
+  })
+
+  it('refuses an inscription that is not on a pinned UTXO', async () => {
+    await expect(
+      wallet.lockInscriptions([A, C], 6, 2, false, { utxos: [`${U1}:0`] })
+    ).rejects.toThrow(`moved to ${U2}:0`)
+    assert.equal(signed.length, 0)
+    const res = await wallet.lockInscriptions([A], 6, 2, true, { utxos: [`${U1}:0`] })
+    assert.equal(res.outputs[0]!.utxo, `${U1}:0`)
+  })
+
+  it('reports every requested inscription when a lookup lists only one', async () => {
+    const served = globalThis.fetch
+    vi.stubGlobal('fetch', async (url: string | URL, opts?: RequestInit) => {
+      const id = String(url).split(`/inscription_utxo/${ORDINALS}/`)[1]
+      if (!id) return served(url, opts)
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ data: apiUtxo(ORDINALS, U1, 600, [[id, 0]]) }),
+      }
+    })
+    const res = await wallet.lockInscriptions([A, B], 6, 2, true)
+    assert.deepEqual(
+      res.outputs.map(o => o.inscriptionIds),
+      [[A, B]]
+    )
+  })
+
   it('asks for BTC left over for the unlock check before any prompt', async () => {
     stub(holdings(ORDINALS), PAYER, { txid: 'b1'.repeat(32), value: 500 })
     await expect(wallet.lockInscriptions([C], 6, 2, false)).rejects.toThrow('left after the lock')

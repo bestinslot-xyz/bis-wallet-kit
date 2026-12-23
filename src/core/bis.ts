@@ -23,6 +23,7 @@ export {
 export type {
   InscriptionLock,
   InscriptionLockBlocks,
+  LockInscriptionsOptions,
   LockInscriptionsResult,
 } from './ordinals-lockers'
 export {

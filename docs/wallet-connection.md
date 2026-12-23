@@ -267,9 +267,11 @@ await wallet.unlockInscriptions([locks[0].utxo], feeRate, false)
   is valid. This takes one prompt on wallets that sign batches and two on others (`onSignRequest` in
   the last argument reports each). The payment address needs some BTC left after the lock.
 - **Check for unused BRC-20 transfer inscriptions first.** Locking one executes the transfer to the
-  lock address, and unlocking the inscription does not bring the tokens back.
-- An inscription UTXO that also holds runes is refused, when the chain provider reports runes
-  (`rune_ids`).
+  lock address, and unlocking the inscription does not bring the tokens back. Pass the outputs you
+  checked as `{ utxos: ['txid:vout'] }` in the last argument, and the lock is refused if an
+  inscription has moved since.
+- An unconfirmed inscription UTXO is refused, and so is one that also holds runes, when the chain
+  provider reports them (`block_height: null`, `rune_ids`).
 - The lock address is the one BRC2.0's `getLockedPkscript` precompile returns for the same owner and
   block count (`wallet.getInscriptionLockAddress`).
 

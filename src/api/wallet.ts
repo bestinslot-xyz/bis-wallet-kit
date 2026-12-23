@@ -45,6 +45,7 @@ export type {
   EndpointsConfig,
   InscriptionLock,
   InscriptionLockBlocks,
+  LockInscriptionsOptions,
   LockInscriptionsResult,
   NetworkProviders,
   ProvidersConfig,

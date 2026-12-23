@@ -308,8 +308,23 @@ async function buildUnlockCheck(
   }
 }
 
-/** Refuses outputs whose lock would take runes along with the inscriptions. */
-function assertNoRunes(utxo: OrdinalUtxoInfo): void {
+export interface LockInscriptionsOptions extends SignProgressOptions {
+  /**
+   * The outputs (`txid:vout`) the inscriptions were checked on. The lock is refused when an
+   * inscription sits on any other output, so what was checked is exactly what gets locked.
+   */
+  utxos?: string[]
+}
+
+/**
+ * Refuses outputs outside `expected`, unconfirmed ones, whose other contents the chain provider
+ * may not know yet, and ones whose lock would take runes along with the inscriptions.
+ */
+function assertLockable(utxo: OrdinalUtxoInfo, expected?: string[]): void {
+  if (expected && !expected.includes(utxo.utxo))
+    throw new Error(`An inscription has moved to ${utxo.utxo}; check it again before locking`)
+  if (utxo.block_height === null)
+    throw new Error(`Inscription UTXO ${utxo.utxo} is not confirmed yet`)
   if (utxo.rune_ids && utxo.rune_ids.length > 0)
     throw new Error(`Inscription UTXO ${utxo.utxo} also holds runes; move them out first`)
 }
@@ -332,17 +347,18 @@ function assertNoRunes(utxo: OrdinalUtxoInfo): void {
  * @param lockBlocks - One of {@link INSCRIPTION_LOCK_BLOCKS}.
  * @param feeRate - Fee rate in sat/vB.
  * @param dryRun - Builds the lock and its unlock check without signing or broadcasting.
- * @param options - `onSignRequest` is called before each wallet prompt.
- * @throws When the ordinals address is not taproot, an inscription UTXO holds runes, the wallet's
- *   unlock signature does not verify, no BTC is left to build the unlock check, or for the reasons
- *   `sendInscriptions` gives.
+ * @param options - `utxos` pins the outputs the lock may spend, and `onSignRequest` is called before
+ *   each wallet prompt.
+ * @throws When the ordinals address is not taproot, an inscription UTXO is unconfirmed, holds runes
+ *   or is not in `options.utxos`, the wallet's unlock signature does not verify, no BTC is left to
+ *   build the unlock check, or for the reasons `sendInscriptions` gives.
  */
 export async function lockInscriptions(
   inscriptionIds: string[],
   lockBlocks: number,
   feeRate: number,
   dryRun: boolean,
-  options: SignProgressOptions = {}
+  options: LockInscriptionsOptions = {}
 ): Promise<LockInscriptionsResult> {
   assertInscriptionIds(inscriptionIds)
   assertLockBlocks(lockBlocks)
@@ -359,7 +375,7 @@ export async function lockInscriptions(
     feeRate,
     payerWallet,
     holderWallet,
-    assertNoRunes
+    utxo => assertLockable(utxo, options.utxos)
   )
   const buildCheck = (lockTx: bitcoinjs.Transaction) =>
     buildUnlockCheck(lockTx, outputs[0]!.value, lock, cardinalUtxos, payerWallet, holderWallet)
