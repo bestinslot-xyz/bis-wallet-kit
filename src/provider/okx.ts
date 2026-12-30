@@ -5,6 +5,7 @@ import * as bitcoinjs from 'bitcoinjs-lib'
 import { getNetwork } from '../core/bis'
 import { base64ToHex, finalizePsbtInputs, hexToBase64 } from '../core/helpers'
 import { getPaymentWallet } from '../core/providers'
+import { tweakedLeafHashes } from './tap-leaf'
 
 async function getWallets(): Promise<BISWallet[]> {
   if (!window.okxwallet) throw new Error('OKX extension not found.')
@@ -117,23 +118,31 @@ async function sendBTC(amountSats: number, toAddress: string): Promise<string> {
   return txId
 }
 
+/**
+ * OKX's `toSignInputs` for `signPSBT`-style inputs to sign. OKX signs a script-path input with the
+ * untweaked key unless told otherwise, so an input with a named leaf asks for the tweaked one.
+ */
+function toSignInputsOf(inputsToSign: any[]) {
+  return inputsToSign.flatMap(input =>
+    input.signingIndexes.map((index: number) => {
+      const leafHash = input.tapLeafHashes?.[index]
+      return {
+        address: input.address,
+        index,
+        ...(leafHash && { useTweakedSigner: true, tapLeafHashToSign: leafHash }),
+      }
+    })
+  )
+}
+
 async function signPSBT(psbtBase64: string, broadcast: boolean, inputsToSign: any[]) {
   const psbt = base64ToHex(psbtBase64)
 
   let options = null
   if (inputsToSign.length !== 0) {
-    const toSignInputs = []
-    for (const input of inputsToSign) {
-      for (let i = 0; i < input.signingIndexes.length; i++) {
-        toSignInputs.push({
-          address: input.address,
-          index: input.signingIndexes[i],
-        })
-      }
-    }
     options = {
       autoFinalized: true,
-      toSignInputs,
+      toSignInputs: toSignInputsOf(inputsToSign),
     }
   }
 
@@ -177,9 +186,11 @@ async function signPSBT(psbtBase64: string, broadcast: boolean, inputsToSign: an
 
 /** The `signPSBT` inputs to sign for a `sign` request; empty to let OKX pick them. */
 function inputsToSignOf(request: SignPsbtRequest): any[] {
-  const { unsignedPsbtHex, paymentAddr, ordAddr, ordAddrIdxes, noSignIdxes } = request
+  const { unsignedPsbtHex, paymentAddr, ordAddr, ordAddrIdxes, useTweakSignerIdxes, noSignIdxes } =
+    request
   if (!paymentAddr) return []
   const psbt = bitcoinjs.Psbt.fromHex(unsignedPsbtHex)
+  const tapLeafHashes = tweakedLeafHashes(psbt, useTweakSignerIdxes)
   const insToSign = []
   for (let i = 0; i < psbt.inputCount; i++) {
     if (noSignIdxes && noSignIdxes.includes(i)) continue
@@ -187,8 +198,8 @@ function inputsToSignOf(request: SignPsbtRequest): any[] {
     insToSign.push(i)
   }
   return [
-    { address: paymentAddr, signingIndexes: insToSign },
-    { address: ordAddr, signingIndexes: ordAddrIdxes },
+    { address: paymentAddr, signingIndexes: insToSign, tapLeafHashes },
+    { address: ordAddr, signingIndexes: ordAddrIdxes, tapLeafHashes },
   ]
 }
 
@@ -204,7 +215,7 @@ async function sign(
   paymentAddr: string,
   ordAddr: string,
   ordAddrIdxes: number[],
-  _useTweakSignerIdxes?: number[], // not used in OKX
+  useTweakSignerIdxes?: number[],
   noSignIdxes?: number[]
 ): Promise<SignResponse> {
   const inputsToSign = inputsToSignOf({
@@ -212,6 +223,7 @@ async function sign(
     paymentAddr,
     ordAddr,
     ordAddrIdxes,
+    useTweakSignerIdxes,
     noSignIdxes,
   })
   const signed = await signPSBT(hexToBase64(unsignedPsbtHex), false, inputsToSign)
@@ -234,9 +246,7 @@ async function signMany(requests: SignPsbtRequest[]): Promise<SignResponse[]> {
   const signed: string[] = await provider.signPsbts(
     requests.map(r => r.unsignedPsbtHex),
     requests.map(r => {
-      const toSignInputs = inputsToSignOf(r).flatMap(input =>
-        input.signingIndexes.map((index: number) => ({ address: input.address, index }))
-      )
+      const toSignInputs = toSignInputsOf(inputsToSignOf(r))
       return toSignInputs.length > 0
         ? { autoFinalized: true, toSignInputs }
         : { autoFinalized: true }

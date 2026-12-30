@@ -266,6 +266,9 @@ await wallet.unlockInscriptions([locks[0].utxo], feeRate, false)
 - The wallet also signs an unlock of the new lock, and the lock is broadcast only if that signature
   is valid. This takes one prompt on wallets that sign batches and two on others (`onSignRequest` in
   the last argument reports each). The payment address needs some BTC left after the lock.
+- UniSat shows an "Unverified signing script" warning on both the lock and the unlock. The lock
+  script holds the key of the owner's taproot address, and UniSat's check looks for the untweaked
+  key behind it. Tell users to expect it.
 - **Check for unused BRC-20 transfer inscriptions first.** Locking one executes the transfer to the
   lock address, and unlocking the inscription does not bring the tokens back. Pass the outputs you
   checked as `{ utxos: ['txid:vout'] }` in the last argument, and the lock is refused if an

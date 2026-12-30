@@ -5,6 +5,7 @@ import * as bitcoinjs from 'bitcoinjs-lib'
 import { getNetwork } from '../core/bis'
 import { base64ToHex, finalizePsbtInputs, hexToBase64 } from '../core/helpers'
 import { getPaymentWallet } from '../core/providers'
+import { tweakedLeafHashes } from './tap-leaf'
 
 // UniSat's chain for each kit network. Signet is a chain of its own, distinct from testnet.
 const UNISAT_CHAINS: Record<string, string> = {
@@ -152,15 +153,20 @@ async function signPSBT(psbtBase64: string, broadcast: boolean, inputsToSign: an
   return signedPsbt
 }
 
-/** UniSat's `signPsbt` options for `signPSBT`-style inputs to sign. */
+/**
+ * UniSat's `signPsbt` options for `signPSBT`-style inputs to sign. UniSat refuses a script-path
+ * input whose leaf lacks the untweaked key unless `tapLeafHashToSign` names the leaf.
+ */
 function signOptions(inputsToSign: any[]) {
   const toSignInputs = []
   for (const input of inputsToSign) {
     for (let i = 0; i < input.signingIndexes.length; i++) {
+      const leafHash = input.tapLeafHashes?.[input.signingIndexes[i]]
       toSignInputs.push({
         address: input.address,
         index: input.signingIndexes[i],
         useTweakedSigner: input.useTweakedSigner ? input.useTweakedSigner[i] : undefined,
+        ...(leafHash && { tapLeafHashToSign: leafHash }),
       })
     }
   }
@@ -173,6 +179,7 @@ function inputsToSignOf(request: SignPsbtRequest): any[] {
     request
   if (!paymentAddr) return []
   const psbt = bitcoinjs.Psbt.fromHex(unsignedPsbtHex)
+  const tapLeafHashes = tweakedLeafHashes(psbt, useTweakSignerIdxes)
   const insToSign = []
   const useTweakSignerPayment = []
   const useTweakSignerOrd = []
@@ -198,11 +205,13 @@ function inputsToSignOf(request: SignPsbtRequest): any[] {
       address: paymentAddr,
       signingIndexes: insToSign,
       useTweakedSigner: useTweakSignerPayment,
+      tapLeafHashes,
     },
     {
       address: ordAddr,
       signingIndexes: ordAddrIdxes,
       useTweakedSigner: useTweakSignerOrd,
+      tapLeafHashes,
     },
   ]
 }
