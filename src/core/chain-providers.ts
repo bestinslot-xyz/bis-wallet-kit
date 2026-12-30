@@ -53,6 +53,11 @@ export interface OrdinalUtxo extends Utxo {
   inscription_ids: string[]
   /** The satpoint (`txid:vout:offset`) of each entry of `inscription_ids`, in the same order. */
   satpoints: string[]
+  /**
+   * The ids of the runes on the output, or `null` for none. A provider that leaves it out reports
+   * nothing about runes.
+   */
+  rune_ids?: string[] | null
 }
 
 /**

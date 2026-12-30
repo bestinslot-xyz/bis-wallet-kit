@@ -66,12 +66,7 @@ export async function sendInscriptions(
   dryRun: boolean,
   walletType: InscriptionHolder = 'ordinals'
 ): Promise<SendInscriptionsResult> {
-  if (!Array.isArray(inscriptionIds)) throw new Error('inscriptionIds must be an array')
-  if (inscriptionIds.length === 0) throw new Error('inscriptionIds must not be empty')
-  for (const id of inscriptionIds) {
-    if (typeof id !== 'string' || !INSCRIPTION_ID.test(id))
-      throw new Error(`Invalid inscription id: ${id}`)
-  }
+  assertInscriptionIds(inscriptionIds)
   if (walletType !== 'ordinals' && walletType !== 'payment')
     throw new Error("walletType must be 'ordinals' or 'payment'")
   if (typeof dryRun !== 'boolean') throw new Error('dryRun must be a boolean')
@@ -81,7 +76,76 @@ export async function sendInscriptions(
   const { provider, payerWallet, holderWallet } = connectedWallets(walletType)
   const sourceAddress = holderWallet.addr!
   const payerAddress = payerWallet.addr!
+  const { psbt, feeSats, outputs } = await buildInscriptionSend(
+    inscriptionIds,
+    targetAddress,
+    feeRate,
+    payerWallet,
+    holderWallet
+  )
 
+  if (dryRun) {
+    const unsigned = unsignedTxOf(psbt)
+    return {
+      txId: (unsignedTxOnceSigned(psbt) ?? unsigned).getId(),
+      txHex: unsigned.toHex(),
+      feeSats,
+      outputs,
+    }
+  }
+
+  await assertActiveAccount(provider, payerAddress)
+  const signed = await getSignFn(provider)(
+    psbt.toHex(),
+    payerAddress,
+    sourceAddress,
+    walletType === 'payment' ? [] : outputs.map((_, i) => i)
+  )
+  await validateAndBroadcast(signed.signedTxHex, 'Inscription send')
+
+  return { txId: signed.txId, txHex: signed.signedTxHex, feeSats, outputs }
+}
+
+export function assertInscriptionIds(inscriptionIds: string[]): void {
+  if (!Array.isArray(inscriptionIds)) throw new Error('inscriptionIds must be an array')
+  if (inscriptionIds.length === 0) throw new Error('inscriptionIds must not be empty')
+  for (const id of inscriptionIds) {
+    if (typeof id !== 'string' || !INSCRIPTION_ID.test(id))
+      throw new Error(`Invalid inscription id: ${id}`)
+  }
+}
+
+/** The PSBT's transaction, with the input sequences signing keeps. */
+export function unsignedTxOf(psbt: bitcoinjs.Psbt): bitcoinjs.Transaction {
+  return bitcoinjs.Transaction.fromBuffer(
+    (psbt.data.globalMap.unsignedTx as unknown as { toBuffer: () => Buffer }).toBuffer()
+  )
+}
+
+/** Broadcasts a signed transaction once `testmempoolaccept` allows it. */
+export async function validateAndBroadcast(txHex: string, label: string): Promise<void> {
+  const verdicts = await validateTxes([txHex])
+  if (verdicts == null)
+    throw new Error(`${label} validation failed (testmempoolaccept request failed)`)
+  for (const verdict of verdicts) {
+    if (!verdict.allowed) throw new Error(verdict['reject-reason'])
+  }
+  if ((await broadcastTxes([txHex])) == null) throw new Error('Broadcast request failed')
+}
+
+/**
+ * Builds the unsigned transaction of {@link sendInscriptions}. `checkUtxo` sees every inscription
+ * UTXO before the build and throws to refuse one.
+ */
+export async function buildInscriptionSend(
+  inscriptionIds: string[],
+  targetAddress: string,
+  feeRate: number,
+  payerWallet: WalletInfo,
+  holderWallet: WalletInfo,
+  checkUtxo?: (utxo: OrdinalUtxoInfo) => void
+) {
+  const sourceAddress = holderWallet.addr!
   const target = new WalletInfo(false, null, targetAddress, null, null)
   const dust = getDustValue(target)
 
@@ -91,7 +155,12 @@ export async function sendInscriptions(
   for (const id of inscriptionIds) {
     const utxo = await getInscriptionUtxo(sourceAddress, id)
     if (!utxo) throw new Error(`Inscription ${id} is not held at ${sourceAddress}`)
-    if (holdings.has(utxo.utxo)) continue
+    const held = holdings.get(utxo.utxo)
+    if (held) {
+      // A provider's lookup may list only the inscription asked for.
+      if (!held.inscription_ids.includes(id)) held.inscription_ids = [...held.inscription_ids, id]
+      continue
+    }
     holdings.set(utxo.utxo, utxo)
     if (holdings.size > MAX_INSCRIPTION_UTXOS)
       throw new Error(`At most ${MAX_INSCRIPTION_UTXOS} inscription UTXOs per transaction`)
@@ -100,6 +169,7 @@ export async function sendInscriptions(
   for (const u of holdings.values()) {
     if (u.value < dust)
       throw new Error(`Inscription UTXO ${u.utxo} is below the dust limit of ${targetAddress}`)
+    checkUtxo?.(u)
   }
 
   const inscriptionUtxos = [...holdings.values()].map(u => ({
@@ -108,7 +178,9 @@ export async function sendInscriptions(
     script_type: u.script_type,
     wallet: holderWallet,
   }))
-  const cardinalUtxos = (await getCardinalUtxos(payerAddress)).filter(u => !holdings.has(u.utxo))
+  const cardinalUtxos = (await getCardinalUtxos(payerWallet.addr!)).filter(
+    u => !holdings.has(u.utxo)
+  )
 
   const built = buildTransactionMultiOutput(
     cardinalUtxos,
@@ -127,36 +199,5 @@ export async function sendInscriptions(
     value: u.value,
   }))
 
-  if (dryRun) {
-    // The PSBT's transaction, with the input sequences signing keeps.
-    const unsigned = bitcoinjs.Transaction.fromBuffer(
-      (psbt.data.globalMap.unsignedTx as unknown as { toBuffer: () => Buffer }).toBuffer()
-    )
-    return {
-      txId: (unsignedTxOnceSigned(psbt) ?? unsigned).getId(),
-      txHex: unsigned.toHex(),
-      feeSats: built.tx_fee,
-      outputs,
-    }
-  }
-
-  await assertActiveAccount(provider, payerAddress)
-  const signed = await getSignFn(provider)(
-    psbt.toHex(),
-    payerAddress,
-    sourceAddress,
-    walletType === 'payment' ? [] : inscriptionUtxos.map((_, i) => i)
-  )
-
-  const verdicts = await validateTxes([signed.signedTxHex])
-  if (verdicts == null)
-    throw new Error('Inscription send validation failed (testmempoolaccept request failed)')
-  for (const verdict of verdicts) {
-    if (!verdict.allowed) throw new Error(verdict['reject-reason'])
-  }
-
-  if ((await broadcastTxes([signed.signedTxHex])) == null)
-    throw new Error('Broadcast request failed')
-
-  return { txId: signed.txId, txHex: signed.signedTxHex, feeSats: built.tx_fee, outputs }
+  return { psbt, feeSats: built.tx_fee, outputs, cardinalUtxos }
 }
