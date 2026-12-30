@@ -7,6 +7,7 @@ import { Buffer } from 'node:buffer'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import * as bitcoinjs from 'bitcoinjs-lib'
 import { getBitcoinNetwork } from '../lib/bitcoin'
+import { tapLeafHash } from '../provider/tap-leaf'
 import { connectedWallets } from './brc20-send'
 import {
   getCardinalUtxos,
@@ -221,13 +222,6 @@ async function buildUnlock(
   return { psbt, request, feeSats: built.tx_fee, vouts: built.output_index }
 }
 
-function leafHash(script: Buffer): Buffer {
-  return bitcoinjs.crypto.taggedHash(
-    'TapLeaf',
-    Buffer.concat([Buffer.from([LEAF_VERSION, script.length]), script])
-  )
-}
-
 /**
  * Whether input 0 of `signedTx` spends the lock output through its script, with the lock's
  * relative timelock and a valid signature by the owner.
@@ -255,7 +249,7 @@ function isUnlockSigned(
     prevouts.map(o => o.script),
     prevouts.map(o => o.value),
     hashType,
-    leafHash(lock.leaf.script)
+    tapLeafHash(lock.leaf)
   )
   return ecc.verifySchnorr(hash, lock.ownerKey, signature.subarray(0, 64))
 }
